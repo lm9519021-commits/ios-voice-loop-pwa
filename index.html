@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+
+  <!-- iOS Safari 主屏幕独立 PWA 专属配置 -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="语音提醒">
+  <meta name="theme-color" content="#090D16">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="description" content="专为 iPhone 设计的纯本地录音定时无限循环提醒离线 PWA 应用">
+
+  <title>循环语音提醒</title>
+
+  <!-- PWA 清单与应用图标（无任何外部 CDN 依赖） -->
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <!-- 真实挂载的 HTML5 Audio 元素：开启 loop 与 playsinline 进行硬件级无限单曲循环 -->
+  <audio id="loop-player" loop playsinline preload="auto" aria-hidden="true"></audio>
+  <!-- 独立的本地试听播放器 -->
+  <audio id="preview-player" playsinline preload="auto" aria-hidden="true"></audio>
+
+  <div class="app-shell">
+    <!-- 顶部栏（自动避让 iPhone 灵动岛 / 刘海安全区域） -->
+    <header class="app-header">
+      <div class="brand">
+        <img src="./icons/icon.svg" alt="应用图标" class="brand-icon" width="34" height="34">
+        <div class="brand-text">
+          <h1>循环语音提醒</h1>
+          <p class="brand-sub">纯本地离线 · 锁屏持久保活</p>
+        </div>
+      </div>
+      <div id="offline-badge" class="offline-badge" title="所有数据与音频均在本地处理">
+        <span class="dot"></span>
+        <span id="pwa-status-text">离线可用</span>
+      </div>
+    </header>
+
+    <!-- iOS Safari 未添加到主屏幕时的贴心引导提示条（可关闭） -->
+    <aside id="install-tip" class="install-tip hidden" role="note">
+      <div class="install-tip-body">
+        <span class="install-tip-icon" aria-hidden="true">📲</span>
+        <span>点击 Safari 底部<strong>「分享」→「添加到主屏幕」</strong>，即可全屏离线独立运行。</span>
+      </div>
+      <button type="button" id="close-install-tip" class="icon-close-btn" aria-label="关闭提示">✕</button>
+    </aside>
+
+    <main class="main-content">
+      <!-- 一、运行状态与大按钮主控面板 -->
+      <section class="card hero-card" aria-label="运行状态与循环控制">
+        <div class="status-top-row">
+          <div id="run-status-pill" class="status-pill status-idle">
+            <span class="status-dot"></span>
+            <span id="run-status-label">待机就绪</span>
+          </div>
+          <span id="wav-ready-tag" class="wav-meta-tag">等待选择录音</span>
+        </div>
+
+        <div class="selected-summary">
+          <div class="summary-caption">当前选中提醒录音</div>
+          <div id="current-rec-name" class="current-rec-name empty">尚未选择录音，请先在下方录制</div>
+          <div class="summary-chips">
+            <span id="summary-interval" class="chip chip-accent">每 1分00秒 循环</span>
+            <span id="summary-order" class="chip">立即播放首遍</span>
+          </div>
+        </div>
+
+        <!-- 实时硬件播放周期进度条（完全由 audio.currentTime 驱动） -->
+        <div id="cycle-progress-box" class="cycle-progress-box hidden">
+          <div class="cycle-phase-row">
+            <span id="cycle-phase-text" class="cycle-phase-text">🔊 正在播报语音</span>
+            <span id="cycle-countdown-text" class="cycle-countdown-text">00:00</span>
+          </div>
+          <div class="progress-track">
+            <div id="cycle-progress-bar" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <!-- 单手盲操超大控制按钮区 -->
+        <div class="hero-actions">
+          <!-- 待机状态：显示全宽开始大按钮 -->
+          <button type="button" id="btn-start-loop" class="btn btn-primary btn-giant">
+            <svg class="btn-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14z"/>
+            </svg>
+            <span>开始无限循环</span>
+          </button>
+
+          <!-- 运行/暂停状态：显示双大按钮（暂停/恢复 + 停止） -->
+          <div id="running-controls" class="running-controls hidden">
+            <button type="button" id="btn-pause-resume" class="btn btn-warning btn-giant">
+              <span id="pause-resume-icon" class="btn-symbol" aria-hidden="true">⏸</span>
+              <span id="pause-resume-text">暂停</span>
+            </button>
+            <button type="button" id="btn-stop-loop" class="btn btn-danger-soft btn-giant">
+              <span class="btn-symbol" aria-hidden="true">⏹</span>
+              <span>停止</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 二、自定义循环间隔与循环顺序 -->
+      <section class="card" aria-label="循环间隔与顺序设置">
+        <div class="section-header">
+          <h2 class="section-title">循环间隔时长</h2>
+          <span class="section-hint">静音段内置 -84dBFS 防休眠微抖动</span>
+        </div>
+
+        <!-- 分钟 + 秒钟 自由数字输入（支持步进微调与数字键盘直输） -->
+        <div class="time-inputs-grid">
+          <div class="time-box">
+            <label for="input-minutes" class="time-label">分钟</label>
+            <div class="stepper-row">
+              <button type="button" class="step-btn" data-step-target="minutes" data-delta="-1" aria-label="减少1分钟">−</button>
+              <input
+                type="number"
+                id="input-minutes"
+                class="time-input"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                min="0"
+                max="120"
+                value="1"
+              >
+              <button type="button" class="step-btn" data-step-target="minutes" data-delta="1" aria-label="增加1分钟">+</button>
+            </div>
+          </div>
+
+          <div class="time-box">
+            <label for="input-seconds" class="time-label">秒钟</label>
+            <div class="stepper-row">
+              <button type="button" class="step-btn" data-step-target="seconds" data-delta="-5" aria-label="减少5秒">−</button>
+              <input
+                type="number"
+                id="input-seconds"
+                class="time-input"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                min="0"
+                max="59"
+                value="00"
+              >
+              <button type="button" class="step-btn" data-step-target="seconds" data-delta="5" aria-label="增加5秒">+</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 快捷预设大按钮 -->
+        <div class="presets-grid" role="group" aria-label="快捷间隔预设">
+          <button type="button" class="preset-btn" data-seconds="30">30秒</button>
+          <button type="button" class="preset-btn active" data-seconds="60">1分钟</button>
+          <button type="button" class="preset-btn" data-seconds="180">3分钟</button>
+          <button type="button" class="preset-btn" data-seconds="300">5分钟</button>
+          <button type="button" class="preset-btn" data-seconds="600">10分钟</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- 循环顺序选项开关 -->
+        <div class="order-section">
+          <div class="section-header compact">
+            <h3 class="subsection-title">循环触发顺序</h3>
+          </div>
+          <div class="order-options" role="radiogroup" aria-label="循环播放顺序">
+            <button
+              type="button"
+              class="order-option active"
+              data-order="play-first"
+              role="radio"
+              aria-checked="true"
+            >
+              <span class="radio-indicator"></span>
+              <span class="order-text">
+                <strong>立即播放第一遍 → 等待间隔 → 循环</strong>
+                <small>点击开始后立刻播报一次语音，随后按间隔循环</small>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              class="order-option"
+              data-order="wait-first"
+              role="radio"
+              aria-checked="false"
+            >
+              <span class="radio-indicator"></span>
+              <span class="order-text">
+                <strong>先等待间隔 → 播放录音 → 循环</strong>
+                <small>点击开始后先倒计时等待一个间隔，再开始播报</small>
+              </span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 三、本地录音管理与麦克风录制 -->
+      <section class="card" aria-label="本地录音管理">
+        <div class="section-header">
+          <h2 class="section-title">本地录音库</h2>
+          <span id="recording-count" class="section-hint">0 条本地保存</span>
+        </div>
+
+        <!-- 超大一键录音按钮 -->
+        <button type="button" id="btn-record-toggle" class="btn btn-record btn-giant">
+          <span id="record-btn-dot" class="record-dot"></span>
+          <span id="record-btn-text">点击开始新录音</span>
+          <span id="record-timer" class="record-timer hidden">00:00</span>
+        </button>
+
+        <!-- 录音列表容器 -->
+        <div id="recording-list" class="recording-list" role="list">
+          <!-- 由 JS 动态渲染本地 IndexedDB 录音项 -->
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <p>音频数据 100% 存储于本机 IndexedDB · 静音拨片开启依然正常外放</p>
+    </footer>
+  </div>
+
+  <!-- 自定义深色模态弹窗：重命名录音（避免 iOS 主屏幕 PWA 原生 prompt 兼容问题） -->
+  <div id="modal-rename" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-rename-title">
+    <div class="modal-sheet">
+      <h3 id="modal-rename-title" class="modal-title">重命名录音</h3>
+      <input
+        type="text"
+        id="input-rename"
+        class="modal-input"
+        maxlength="40"
+        placeholder="请输入录音名称，例如：喝水提醒"
+        autocomplete="off"
+      >
+      <div class="modal-actions">
+        <button type="button" id="btn-rename-cancel" class="btn btn-ghost">取消</button>
+        <button type="button" id="btn-rename-confirm" class="btn btn-primary">保存名称</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自定义深色模态弹窗：删除确认 -->
+  <div id="modal-delete" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-delete-title">
+    <div class="modal-sheet">
+      <h3 id="modal-delete-title" class="modal-title">确认删除录音？</h3>
+      <p id="modal-delete-desc" class="modal-desc">删除后无法恢复。</p>
+      <div class="modal-actions">
+        <button type="button" id="btn-delete-cancel" class="btn btn-ghost">取消</button>
+        <button type="button" id="btn-delete-confirm" class="btn btn-danger">确认删除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 轻提示气泡（纯 CSS 动画自动淡出，无需定时器） -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="./db.js"></script>
+  <script src="./audio-engine.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
