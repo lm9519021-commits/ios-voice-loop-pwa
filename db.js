@@ -1,7 +1,11 @@
 /**
  * db.js
  * 纯本地离线 IndexedDB 存储层（零外部依赖）
- * 将录音以 ArrayBuffer + 元数据持久化保存，避免部分 iOS WebKit 版本直接存 Blob 的跨会话兼容隐患。
+ * 每条录音都是一个独立的循环提醒任务，独立持久化保存：
+ * - id, name, createdAt, duration, mimeType, size, audioBuffer
+ * - intervalSeconds（该条专属循环间隔秒数）
+ * - orderMode（该条专属循环顺序：'play-first' | 'wait-first'）
+ * - enabled（该条开关状态：boolean）
  */
 (function (global) {
   'use strict';
@@ -11,6 +15,19 @@
   const STORE_RECORDINGS = 'recordings';
 
   let dbInstancePromise = null;
+
+  function normalizeRecord(rec) {
+    if (!rec) return rec;
+    return Object.assign({}, rec, {
+      note: typeof rec.note === 'string' ? rec.note : '',
+      intervalSeconds:
+        typeof rec.intervalSeconds === 'number' && rec.intervalSeconds >= 1
+          ? Math.round(rec.intervalSeconds)
+          : 60,
+      orderMode: rec.orderMode === 'wait-first' ? 'wait-first' : 'play-first',
+      enabled: Boolean(rec.enabled)
+    });
+  }
 
   function openDB() {
     if (dbInstancePromise) return dbInstancePromise;
@@ -55,7 +72,7 @@
   }
 
   /**
-   * 获取全部录音记录（按创建时间倒序：最新录制排在最前）
+   * 获取全部录音提醒记录（按创建时间倒序，自动兼容旧版数据补齐独立配置字段）
    */
   async function getAllRecordings() {
     const db = await openDB();
@@ -65,7 +82,7 @@
       const req = store.getAll();
 
       req.onsuccess = () => {
-        const list = Array.isArray(req.result) ? req.result : [];
+        const list = (Array.isArray(req.result) ? req.result : []).map(normalizeRecord);
         list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         resolve(list);
       };
@@ -74,7 +91,7 @@
   }
 
   /**
-   * 根据 ID 获取单条录音
+   * 根据 ID 获取单条录音提醒
    */
   async function getRecording(id) {
     const db = await openDB();
@@ -83,37 +100,38 @@
       const store = tx.objectStore(STORE_RECORDINGS);
       const req = store.get(id);
 
-      req.onsuccess = () => resolve(req.result || null);
+      req.onsuccess = () => resolve(req.result ? normalizeRecord(req.result) : null);
       req.onerror = () => reject(req.error || new Error('读取录音数据失败'));
     });
   }
 
   /**
-   * 新增或覆盖保存一条录音记录
-   * @param {Object} record - { id, name, createdAt, duration, mimeType, size, audioBuffer }
+   * 新增或保存一条录音提醒记录
    */
   async function saveRecording(record) {
     const db = await openDB();
+    const normalized = normalizeRecord(record);
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_RECORDINGS, 'readwrite');
       const store = tx.objectStore(STORE_RECORDINGS);
-      store.put(record);
+      store.put(normalized);
 
-      tx.oncomplete = () => resolve(record);
+      tx.oncomplete = () => resolve(normalized);
       tx.onerror = () => reject(tx.error || new Error('保存录音到本地数据库失败'));
       tx.onabort = () => reject(tx.error || new Error('保存录音事务被中断'));
     });
   }
 
   /**
-   * 重命名指定录音
+   * 局部更新指定录音的元数据（名称、独立间隔、独立循环顺序、开关状态等）
    */
-  async function renameRecording(id, newName) {
+  async function updateRecordingFields(id, patch) {
     const db = await openDB();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_RECORDINGS, 'readwrite');
       const store = tx.objectStore(STORE_RECORDINGS);
       const getReq = store.get(id);
+      let updated = null;
 
       getReq.onsuccess = () => {
         const record = getReq.result;
@@ -121,14 +139,47 @@
           reject(new Error('未找到该录音记录'));
           return;
         }
-        record.name = newName;
-        store.put(record);
+        updated = normalizeRecord(Object.assign({}, record, patch));
+        store.put(updated);
       };
-      getReq.onerror = () => reject(getReq.error || new Error('读取待重命名录音失败'));
+      getReq.onerror = () => reject(getReq.error || new Error('读取录音失败'));
+
+      tx.oncomplete = () => resolve(updated);
+      tx.onerror = () => reject(tx.error || new Error('更新录音设置失败'));
+    });
+  }
+
+  /**
+   * 批量更新多条录音的开关状态（例如一键全关）
+   */
+  async function setAllEnabled(enabledBool) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_RECORDINGS, 'readwrite');
+      const store = tx.objectStore(STORE_RECORDINGS);
+      const getAllReq = store.getAll();
+
+      getAllReq.onsuccess = () => {
+        const list = Array.isArray(getAllReq.result) ? getAllReq.result : [];
+        for (const rec of list) {
+          if (Boolean(rec.enabled) !== Boolean(enabledBool)) {
+            rec.enabled = Boolean(enabledBool);
+            store.put(normalizeRecord(rec));
+          }
+        }
+      };
+      getAllReq.onerror = () => reject(getAllReq.error || new Error('批量读取失败'));
 
       tx.oncomplete = () => resolve(true);
-      tx.onerror = () => reject(tx.error || new Error('重命名保存失败'));
+      tx.onerror = () => reject(tx.error || new Error('批量更新开关失败'));
     });
+  }
+
+  /**
+   * 重命名指定录音（兼容快捷接口）
+   */
+  async function renameRecording(id, newName) {
+    return updateRecordingFields(id, { name: newName });
   }
 
   /**
@@ -151,6 +202,8 @@
     getAllRecordings,
     getRecording,
     saveRecording,
+    updateRecordingFields,
+    setAllEnabled,
     renameRecording,
     deleteRecording
   };

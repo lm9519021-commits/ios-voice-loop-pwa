@@ -1,18 +1,17 @@
 /**
  * app.js
- * 业务逻辑与视图控制器（零外部依赖，零 setInterval / setTimeout 定时触发播放）
+ * 多条独立循环提醒控制器（零外部依赖，零 setInterval / setTimeout 定时触发播放）
+ * 核心体验：
+ * - 每条录音都是独立提醒卡片，自带独立名称、自由备注、独立分秒间隔、独立循环顺序、独立一键开关
+ * - 可随时关闭其中一条、打开另一条，也支持同时打开多条不同时间的提醒并发锁屏循环
+ * - 所有开关切换均严格在用户点击手势栈内同步解锁 <audio> + 强制 playback 媒体声道，绝不报 NotAllowedError
  */
 (function () {
   'use strict';
 
   const STORAGE_KEYS = {
-    SELECTED_ID: 'vlr_selected_rec_id',
-    INTERVAL_SEC: 'vlr_interval_sec',
-    ORDER_MODE: 'vlr_order_mode',
     DISMISS_TIP: 'vlr_dismiss_install_tip'
   };
-
-  const PRESET_SECONDS = [30, 60, 180, 300, 600];
 
   // DOM 引用
   const loopPlayer = document.getElementById('loop-player');
@@ -25,40 +24,44 @@
   const runStatusPill = document.getElementById('run-status-pill');
   const runStatusLabel = document.getElementById('run-status-label');
   const wavReadyTag = document.getElementById('wav-ready-tag');
-
-  const currentRecNameEl = document.getElementById('current-rec-name');
-  const summaryIntervalEl = document.getElementById('summary-interval');
-  const summaryOrderEl = document.getElementById('summary-order');
+  const heroSummaryText = document.getElementById('hero-summary-text');
 
   const cycleProgressBox = document.getElementById('cycle-progress-box');
   const cyclePhaseText = document.getElementById('cycle-phase-text');
   const cycleCountdownText = document.getElementById('cycle-countdown-text');
   const cycleProgressBar = document.getElementById('cycle-progress-bar');
 
-  const btnStartLoop = document.getElementById('btn-start-loop');
+  const btnRestoreEnabled = document.getElementById('btn-restore-enabled');
+  const restoreBtnText = document.getElementById('restore-btn-text');
   const runningControls = document.getElementById('running-controls');
   const btnPauseResume = document.getElementById('btn-pause-resume');
   const pauseResumeIcon = document.getElementById('pause-resume-icon');
   const pauseResumeText = document.getElementById('pause-resume-text');
-  const btnStopLoop = document.getElementById('btn-stop-loop');
+  const btnStopAll = document.getElementById('btn-stop-all');
 
-  const inputMinutes = document.getElementById('input-minutes');
-  const inputSeconds = document.getElementById('input-seconds');
-  const presetBtns = Array.from(document.querySelectorAll('.preset-btn'));
-  const stepBtns = Array.from(document.querySelectorAll('.step-btn'));
-  const orderOptionBtns = Array.from(document.querySelectorAll('.order-option'));
-
-  const recordingCountEl = document.getElementById('recording-count');
   const btnRecordToggle = document.getElementById('btn-record-toggle');
   const recordBtnText = document.getElementById('record-btn-text');
   const recordTimerEl = document.getElementById('record-timer');
-  const recordingListEl = document.getElementById('recording-list');
 
-  const modalRename = document.getElementById('modal-rename');
-  const inputRename = document.getElementById('input-rename');
-  const btnRenameCancel = document.getElementById('btn-rename-cancel');
-  const btnRenameConfirm = document.getElementById('btn-rename-confirm');
+  const recordingCountEl = document.getElementById('recording-count');
+  const reminderListEl = document.getElementById('reminder-list');
 
+  // 编辑设置与备注弹窗 DOM
+  const modalEdit = document.getElementById('modal-edit');
+  const modalEditTitle = document.getElementById('modal-edit-title');
+  const btnEditCloseX = document.getElementById('btn-edit-close-x');
+  const editNameInput = document.getElementById('edit-name');
+  const editNoteInput = document.getElementById('edit-note');
+  const editIntervalPreview = document.getElementById('edit-interval-preview');
+  const editMinutesInput = document.getElementById('edit-minutes');
+  const editSecondsInput = document.getElementById('edit-seconds');
+  const editPresetBtns = Array.from(modalEdit.querySelectorAll('.preset-btn'));
+  const editStepBtns = Array.from(modalEdit.querySelectorAll('.step-btn'));
+  const editOrderBtns = Array.from(modalEdit.querySelectorAll('.order-option'));
+  const btnEditCancel = document.getElementById('btn-edit-cancel');
+  const btnEditSave = document.getElementById('btn-edit-save');
+
+  // 删除确认弹窗 DOM
   const modalDelete = document.getElementById('modal-delete');
   const modalDeleteDesc = document.getElementById('modal-delete-desc');
   const btnDeleteCancel = document.getElementById('btn-delete-cancel');
@@ -66,16 +69,13 @@
 
   const toastContainer = document.getElementById('toast-container');
 
-  // 应用核心状态
+  // 应用状态
   const state = {
     recordings: [],
-    selectedId: localStorage.getItem(STORAGE_KEYS.SELECTED_ID) || null,
-    intervalSeconds: clampInterval(parseInt(localStorage.getItem(STORAGE_KEYS.INTERVAL_SEC), 10) || 60),
-    orderMode: localStorage.getItem(STORAGE_KEYS.ORDER_MODE) === 'wait-first' ? 'wait-first' : 'play-first',
 
-    // 运行状态：'idle' | 'playing' | 'paused'
+    // 播放引擎状态：'idle' | 'playing' | 'paused'
     runState: 'idle',
-    isPreparingWav: false,
+    isSynthesizing: false,
     isSwitchingSrc: false,
 
     // 录音状态
@@ -87,8 +87,8 @@
     previewingId: null,
     previewBlobUrl: null,
 
-    // 16kHz 单声道 PCM 样本缓存：{ id, samples, duration }
-    decodedCache: null,
+    // 多条录音 16kHz 单声道 Float32 PCM 内存缓存 Map<id, { samples, duration }>
+    decodedMap: new Map(),
 
     // 后台预合成 WAV 缓存：{ key, url, meta }
     preparedWav: {
@@ -96,16 +96,17 @@
       url: null,
       meta: null
     },
-    // 当前正挂载到 loopPlayer.src 的 Blob URL（严格控制 URL.revokeObjectURL 释放时机）
     mountedLoopBlobUrl: null,
     activeLoopMeta: null,
-    prepareJobSeq: 0,
+    synthJobSeq: 0,
 
-    // UI 帧动画 ID
+    // 进度条帧动画 ID
     cycleRafId: 0,
 
-    // 弹窗上下文
+    // 弹窗编辑态
     editingId: null,
+    editDraftSeconds: 60,
+    editDraftOrder: 'play-first',
     deletingId: null
   };
 
@@ -113,7 +114,7 @@
 
   function clampInterval(sec) {
     if (!Number.isFinite(sec) || sec < 1) return 1;
-    if (sec > 7200) return 7200; // 最长 120 分钟保护内存
+    if (sec > 7200) return 7200;
     return Math.round(sec);
   }
 
@@ -128,27 +129,24 @@
     const s = Math.max(1, Math.round(totalSec));
     const m = Math.floor(s / 60);
     const rem = s % 60;
-    if (m === 0) {
-      return `${rem}秒`;
-    }
+    if (m === 0) return `${rem}秒`;
+    if (rem === 0) return `${m}分00秒`;
     return `${m}分${String(rem).padStart(2, '0')}秒`;
+  }
+
+  function formatIntervalCompact(totalSec) {
+    const s = Math.max(1, Math.round(totalSec));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    if (m === 0) return `${rem}秒`;
+    if (rem === 0) return `${m}分钟`;
+    return `${m}分${rem}秒`;
   }
 
   function formatBytes(bytes) {
     if (!bytes || bytes <= 0) return '0 KB';
-    if (bytes < 1024 * 1024) {
-      return (bytes / 1024).toFixed(0) + ' KB';
-    }
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
     return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
-  }
-
-  function formatDateShort(ts) {
-    const d = new Date(ts);
-    const mon = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    const hr = String(d.getHours()).padStart(2, '0');
-    const min = String(d.getMinutes()).padStart(2, '0');
-    return `${mon}-${day} ${hr}:${min}`;
   }
 
   function escapeHtml(str) {
@@ -160,30 +158,26 @@
       .replace(/'/g, '&#39;');
   }
 
-  /**
-   * 纯 CSS 动画生命周期驱动的轻提示（无定时器）
-   */
   function showToast(message, isError = false) {
     const el = document.createElement('div');
     el.className = 'toast-item' + (isError ? ' toast-error' : '');
     el.textContent = message;
-    el.addEventListener('animationend', () => {
-      el.remove();
-    });
+    el.addEventListener('animationend', () => el.remove());
     toastContainer.appendChild(el);
   }
 
-  function getSelectedRecord() {
-    if (!state.selectedId) return null;
-    return state.recordings.find((r) => r.id === state.selectedId) || null;
+  function getEnabledRecords() {
+    return state.recordings.filter((r) => r.enabled);
   }
 
-  function buildSynthesisKey(recId, intervalSec, orderMode) {
-    if (!recId) return null;
-    return `${recId}|${intervalSec}|${orderMode}`;
+  function buildActiveSynthesisKey(enabledList) {
+    if (!enabledList || enabledList.length === 0) return null;
+    return enabledList
+      .map((r) => `${r.id}:${r.intervalSeconds}:${r.orderMode}`)
+      .join('|');
   }
 
-  /* ==================== Blob URL 内存安全释放管理 ==================== */
+  /* ==================== Blob URL 内存回收管理 ==================== */
 
   function safeRevokeBlobUrl(url) {
     if (url && typeof url === 'string' && url.startsWith('blob:')) {
@@ -194,9 +188,7 @@
   }
 
   function clearPreviewPlayback() {
-    if (!previewPlayer.paused) {
-      previewPlayer.pause();
-    }
+    if (!previewPlayer.paused) previewPlayer.pause();
     previewPlayer.removeAttribute('src');
     previewPlayer.load();
     if (state.previewBlobUrl) {
@@ -205,13 +197,10 @@
     }
     if (state.previewingId !== null) {
       state.previewingId = null;
-      renderRecordingList();
+      renderReminderList();
     }
   }
 
-  /**
-   * 将新的 WAV Blob URL 挂载到硬件循环播放器，并在不再被引用时安全释放旧 Blob URL
-   */
   function mountBlobUrlToLoopPlayer(newBlobUrl, meta) {
     const prevMounted = state.mountedLoopBlobUrl;
     state.mountedLoopBlobUrl = newBlobUrl;
@@ -222,7 +211,6 @@
     }
     loopPlayer.loop = true;
 
-    // 如果旧挂载 URL 与当前最新预合成缓存不同，且已不再挂载，立即释放防泄漏
     if (prevMounted && prevMounted !== newBlobUrl && prevMounted !== state.preparedWav.url) {
       safeRevokeBlobUrl(prevMounted);
     }
@@ -233,118 +221,104 @@
     state.mountedLoopBlobUrl = null;
     state.activeLoopMeta = null;
 
+    state.isSwitchingSrc = true;
     loopPlayer.pause();
     loopPlayer.removeAttribute('src');
     loopPlayer.load();
+    state.isSwitchingSrc = false;
 
     if (prevMounted && prevMounted !== state.preparedWav.url) {
       safeRevokeBlobUrl(prevMounted);
     }
   }
 
-  /* ==================== 后台预合成 WAV 流 ==================== */
+  /* ==================== 16kHz PCM 缓存与单/多路 WAV 合成 ==================== */
+
+  async function ensureDecoded16k(rec) {
+    if (state.decodedMap.has(rec.id)) {
+      return state.decodedMap.get(rec.id);
+    }
+    const decoded = await AudioEngine.decodeToMono16k(rec.audioBuffer);
+    const entry = { samples: decoded.samples, duration: decoded.duration };
+    state.decodedMap.set(rec.id, entry);
+    return entry;
+  }
 
   /**
-   * 选中录音、修改间隔时间或切换循环顺序时，提前在后台解码并拼接好 WAV Blob URL
-   * 确保点击「开始无限循环」时能够同步立即调用 audio.play()，杜绝 iOS NotAllowedError！
+   * 后台预解码所有录音，并针对当前已开启的提醒预合成 WAV（供一键启动秒播）
    */
-  async function prepareWavInBackground() {
-    const rec = getSelectedRecord();
-    if (!rec) {
+  async function prewarmEnabledWav() {
+    const enabled = getEnabledRecords();
+    if (enabled.length === 0) {
       if (state.preparedWav.url && state.preparedWav.url !== state.mountedLoopBlobUrl) {
         safeRevokeBlobUrl(state.preparedWav.url);
       }
       state.preparedWav = { key: null, url: null, meta: null };
-      state.isPreparingWav = false;
       renderHeroPanel();
       return null;
     }
 
-    const targetKey = buildSynthesisKey(rec.id, state.intervalSeconds, state.orderMode);
-    if (state.preparedWav.key === targetKey && state.preparedWav.url) {
+    const key = buildActiveSynthesisKey(enabled);
+    if (state.preparedWav.key === key && state.preparedWav.url) {
       renderHeroPanel();
       return state.preparedWav;
     }
 
-    const jobSeq = ++state.prepareJobSeq;
-    state.isPreparingWav = true;
+    const jobSeq = ++state.synthJobSeq;
+    state.isSynthesizing = true;
     renderHeroPanel();
 
     try {
-      // 1. 获取或解码 16000Hz 单声道 PCM 样本
-      let voiceSamples;
-      if (state.decodedCache && state.decodedCache.id === rec.id) {
-        voiceSamples = state.decodedCache.samples;
-      } else {
-        const decoded = await AudioEngine.decodeToMono16k(rec.audioBuffer);
-        if (jobSeq !== state.prepareJobSeq) return null;
-        state.decodedCache = {
+      const items = [];
+      for (const rec of enabled) {
+        const dec = await ensureDecoded16k(rec);
+        if (jobSeq !== state.synthJobSeq) return null;
+        items.push({
           id: rec.id,
-          samples: decoded.samples,
-          duration: decoded.duration
-        };
-        voiceSamples = decoded.samples;
+          name: rec.name,
+          samples: dec.samples,
+          intervalSeconds: rec.intervalSeconds,
+          orderMode: rec.orderMode
+        });
       }
 
-      // 2. 内存拼接【录音样本 + ±2 底噪静音样本】并封装为合法 .wav Blob
-      const wavResult = AudioEngine.buildLoopWavBlob(
-        voiceSamples,
-        state.intervalSeconds,
-        state.orderMode
-      );
+      const wavRes = AudioEngine.buildMultiLoopWavBlob(items);
+      if (jobSeq !== state.synthJobSeq) return null;
 
-      if (jobSeq !== state.prepareJobSeq) return null;
-
-      const newBlobUrl = URL.createObjectURL(wavResult.blob);
+      const newUrl = URL.createObjectURL(wavRes.blob);
       const oldPreparedUrl = state.preparedWav.url;
 
       const newPrepared = {
-        key: targetKey,
-        url: newBlobUrl,
+        key,
+        url: newUrl,
         meta: {
-          recId: rec.id,
-          recName: rec.name,
-          byteSize: wavResult.byteSize,
-          voiceDuration: wavResult.voiceDuration,
-          intervalDuration: wavResult.intervalDuration,
-          totalDuration: wavResult.totalDuration,
-          orderMode: wavResult.orderMode
+          enabledCount: enabled.length,
+          enabledRecords: enabled.map((r) => ({
+            id: r.id,
+            name: r.name,
+            intervalSeconds: r.intervalSeconds,
+            orderMode: r.orderMode
+          })),
+          byteSize: wavRes.byteSize,
+          totalDuration: wavRes.totalDuration,
+          isMulti: wavRes.isMulti,
+          isWindowCapped: wavRes.isWindowCapped,
+          timeline: wavRes.timeline
         }
       };
 
       state.preparedWav = newPrepared;
-      state.isPreparingWav = false;
+      state.isSynthesizing = false;
 
-      // 释放旧预合成 URL（若未被当前播放器占用）
-      if (oldPreparedUrl && oldPreparedUrl !== newBlobUrl && oldPreparedUrl !== state.mountedLoopBlobUrl) {
+      if (oldPreparedUrl && oldPreparedUrl !== newUrl && oldPreparedUrl !== state.mountedLoopBlobUrl) {
         safeRevokeBlobUrl(oldPreparedUrl);
-      }
-
-      // 如果当前正处于循环运行或暂停状态，用户中途改了间隔/顺序/选中录音，自动平滑热更新音频流！
-      if (state.runState === 'playing' || state.runState === 'paused') {
-        const shouldAutoPlay = state.runState === 'playing';
-        AudioEngine.enforcePlaybackAudioSession();
-        state.isSwitchingSrc = true;
-        mountBlobUrlToLoopPlayer(newBlobUrl, newPrepared.meta);
-        loopPlayer.currentTime = 0;
-        syncMediaSessionMetadata();
-        if (shouldAutoPlay) {
-          try {
-            await loopPlayer.play();
-          } catch (_) {
-          } finally {
-            state.isSwitchingSrc = false;
-          }
-        } else {
-          state.isSwitchingSrc = false;
-        }
       }
 
       renderHeroPanel();
       return newPrepared;
     } catch (err) {
-      if (jobSeq === state.prepareJobSeq) {
-        state.isPreparingWav = false;
+      if (jobSeq === state.synthJobSeq) {
+        state.isSynthesizing = false;
         renderHeroPanel();
         showToast(err.message || '音频合成失败，请重试', true);
       }
@@ -356,34 +330,41 @@
 
   function syncMediaSessionMetadata() {
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+    const enabled = getEnabledRecords();
+    if (enabled.length === 0) return;
 
-    const rec = getSelectedRecord();
-    if (!rec) return;
+    let title;
+    let artist;
+    let album;
 
-    const intervalLabel = `每 ${formatIntervalCN(state.intervalSeconds)} 循环提醒`;
-    const orderLabel =
-      state.orderMode === 'play-first'
-        ? '立即播放首遍 · 离线运行'
-        : '先等待间隔 · 离线运行';
+    if (enabled.length === 1) {
+      const rec = enabled[0];
+      title = rec.name;
+      artist = `每 ${formatIntervalCN(rec.intervalSeconds)} 循环提醒`;
+      album = rec.note ? rec.note.slice(0, 40) : (rec.orderMode === 'play-first' ? '立即播报首遍 · 离线运行' : '先等间隔播报 · 离线运行');
+    } else {
+      title = `${enabled.length} 条循环提醒运行中`;
+      artist = enabled.map((r) => `${r.name}(${formatIntervalCompact(r.intervalSeconds)})`).join(' · ');
+      album = '多条语音并发循环提醒 · 离线运行';
+    }
 
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: rec.name,
-        artist: intervalLabel,
-        album: orderLabel,
+        title,
+        artist,
+        album,
         artwork: [
           { src: './icons/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: './icons/icon-512.png', sizes: '512x512', type: 'image/png' }
         ]
       });
     } catch (_) {
-      // 兜底使用代码生成的 Canvas 图标 DataURL
       try {
         const fallbackIcon = AudioEngine.getGeneratedAppIconDataUrl(256);
         navigator.mediaSession.metadata = new MediaMetadata({
-          title: rec.name,
-          artist: intervalLabel,
-          album: orderLabel,
+          title,
+          artist,
+          album,
           artwork: [{ src: fallbackIcon, sizes: '256x256', type: 'image/png' }]
         });
       } catch (_) {}
@@ -393,92 +374,89 @@
   function updateMediaSessionPlaybackState(playbackState) {
     if (!('mediaSession' in navigator)) return;
     try {
-      navigator.mediaSession.playbackState = playbackState; // 'playing' | 'paused' | 'none'
+      navigator.mediaSession.playbackState = playbackState;
     } catch (_) {}
   }
 
   function bindMediaSessionHandlers() {
     if (!('mediaSession' in navigator)) return;
-
-    const safeSetHandler = (action, handler) => {
+    const safeSet = (action, fn) => {
       try {
-        navigator.mediaSession.setActionHandler(action, handler);
+        navigator.mediaSession.setActionHandler(action, fn);
       } catch (_) {}
     };
-
-    safeSetHandler('play', () => {
-      resumeLoop();
-    });
-
-    safeSetHandler('pause', () => {
-      pauseLoop();
-    });
-
-    safeSetHandler('stop', () => {
-      stopLoop();
-    });
-
-    // 禁用锁屏快进/切歌误触，避免打乱精确间隔倒计时
-    safeSetHandler('previoustrack', null);
-    safeSetHandler('nexttrack', null);
-    safeSetHandler('seekbackward', null);
-    safeSetHandler('seekforward', null);
+    safeSet('play', () => resumeAllActive());
+    safeSet('pause', () => pauseAllActive());
+    safeSet('stop', () => stopAllAndDisableSwitches());
+    safeSet('previoustrack', null);
+    safeSet('nexttrack', null);
+    safeSet('seekbackward', null);
+    safeSet('seekforward', null);
   }
 
-  /* ==================== 开始 / 暂停 / 恢复 / 停止 循环主逻辑 ==================== */
+  /* ==================== 核心播放与开关驱动（100% 用户手势同步解锁） ==================== */
 
   /**
-   * 点击「开始无限循环」：必须在 click 用户手势事件中同步解锁并启动 <audio>！
+   * 必须在用户 click 同步事件栈内调用：
+   * 根据当前所有 enabled === true 的提醒记录，立即同步启动或无缝切换循环音频流！
    */
-  function startLoopFromUserGesture() {
-    if (state.isRecording) {
-      showToast('请先停止当前录音，再启动循环播放', true);
+  function syncPlaybackFromUserGesture(autoStartIfEnabled = true) {
+    const enabled = getEnabledRecords();
+
+    // 若没有任何开启的提醒，直接彻底停止并释放音频流
+    if (enabled.length === 0) {
+      state.runState = 'idle';
+      stopCycleProgressAnimation();
+      unmountLoopPlayerBlobUrl();
+      updateMediaSessionPlaybackState('none');
+      renderHeroPanel();
       return;
     }
 
-    const rec = getSelectedRecord();
-    if (!rec) {
-      showToast('请先录制或选择一条提醒录音', true);
+    if (!autoStartIfEnabled && state.runState === 'idle') {
+      prewarmEnabledWav();
       return;
     }
 
-    // 同步读取输入框最新数值
-    commitTimeInputs(false);
-
-    // 停止可能正在进行的试听
     clearPreviewPlayback();
-
-    // 1. 强制将 iOS AudioSession 设为 'playback'（静音开关下照常外放 + 媒体级锁屏保活）
     AudioEngine.enforcePlaybackAudioSession();
 
-    const neededKey = buildSynthesisKey(rec.id, state.intervalSeconds, state.orderMode);
+    const neededKey = buildActiveSynthesisKey(enabled);
 
-    // 2. 判断后台是否已预合成就绪
+    // 路径 A：已提前预合成匹配当前开启集合的 WAV，纯同步秒响！
     if (state.preparedWav.key === neededKey && state.preparedWav.url) {
-      // 【路径 A：零延迟纯同步播放已合成好的 WAV Blob URL】
+      state.isSwitchingSrc = true;
       mountBlobUrlToLoopPlayer(state.preparedWav.url, state.preparedWav.meta);
       loopPlayer.currentTime = 0;
-
       state.runState = 'playing';
       syncMediaSessionMetadata();
       updateMediaSessionPlaybackState('playing');
       startCycleProgressAnimation();
       renderHeroPanel();
 
-      const playPromise = loopPlayer.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch((err) => {
-          state.runState = 'idle';
-          stopCycleProgressAnimation();
-          updateMediaSessionPlaybackState('none');
-          renderHeroPanel();
-          showToast('启动播放失败：' + (err.message || '请重新点击开始'), true);
-        });
+      const p = loopPlayer.play();
+      if (p && typeof p.then === 'function') {
+        p.then(
+          () => {
+            state.isSwitchingSrc = false;
+          },
+          (err) => {
+            state.isSwitchingSrc = false;
+            state.runState = 'idle';
+            stopCycleProgressAnimation();
+            updateMediaSessionPlaybackState('none');
+            renderHeroPanel();
+            showToast('播放启动受阻，请点一下上方恢复按钮：' + (err.message || ''), true);
+          }
+        );
+      } else {
+        state.isSwitchingSrc = false;
       }
       return;
     }
 
-    // 【路径 B：预合成尚未完成时，先在当前同步手势栈播放内联极短静音 Base64 WAV 解锁 <audio>】
+    // 路径 B：需要全新合成（例如刚拨开一条新开关，或同时多开混音），
+    // 第一时间在当前 click 同步栈内播放极短内联静音 Base64 WAV 牢牢解锁 <audio> 手势！
     state.isSwitchingSrc = true;
     loopPlayer.src = AudioEngine.UNLOCK_WAV_DATA_URI;
     loopPlayer.loop = true;
@@ -492,11 +470,20 @@
       unlockPromise.catch(() => {});
     }
 
-    // 后台合成完毕后立即无缝挂载真实 WAV 并继续循环
-    prepareWavInBackground().then((prepared) => {
+    prewarmEnabledWav().then((prepared) => {
       if (!prepared || state.runState === 'idle') {
         state.isSwitchingSrc = false;
         return;
+      }
+
+      // 确保合成结果与当前最新开关集合一致
+      const latestKey = buildActiveSynthesisKey(getEnabledRecords());
+      if (prepared.key !== latestKey) {
+        return;
+      }
+
+      if (prepared.meta && prepared.meta.isWindowCapped) {
+        showToast('多条组合周期较长，已自动启用 30 分钟安全循环窗口');
       }
 
       AudioEngine.enforcePlaybackAudioSession();
@@ -517,7 +504,7 @@
               state.runState = 'paused';
               updateMediaSessionPlaybackState('paused');
               renderHeroPanel();
-              showToast('切换合成音频被中断，请点继续：' + (err.message || ''), true);
+              showToast('音频切换被中断，请点继续：' + (err.message || ''), true);
             }
           );
         } else {
@@ -530,7 +517,46 @@
     });
   }
 
-  function pauseLoop() {
+  /**
+   * 单条提醒开关点击事件（一拨即开、一拨即关，完全独立互不干扰！）
+   */
+  function toggleReminderSwitch(id) {
+    if (state.isRecording) {
+      showToast('请先停止当前录音，再操作提醒开关', true);
+      return;
+    }
+
+    const rec = state.recordings.find((r) => r.id === id);
+    if (!rec) return;
+
+    const nextEnabled = !rec.enabled;
+    rec.enabled = nextEnabled;
+
+    // 异步持久化到 IndexedDB（不阻塞当前用户点击手势的同步音频解锁！）
+    VoiceDB.updateRecordingFields(id, { enabled: nextEnabled }).catch(() => {});
+
+    renderReminderList();
+
+    // 同步触发硬件播放 / 切换 / 停止
+    const enabledCount = getEnabledRecords().length;
+    if (enabledCount === 0) {
+      syncPlaybackFromUserGesture(false);
+      showToast(`已关闭「${rec.name}」`);
+    } else {
+      syncPlaybackFromUserGesture(true);
+      if (nextEnabled) {
+        showToast(
+          enabledCount === 1
+            ? `已开启「${rec.name}」· 每 ${formatIntervalCN(rec.intervalSeconds)}`
+            : `已同时运行 ${enabledCount} 条提醒`
+        );
+      } else {
+        showToast(`已关闭「${rec.name}」，其余 ${enabledCount} 条继续运行`);
+      }
+    }
+  }
+
+  function pauseAllActive() {
     if (state.runState !== 'playing') return;
     loopPlayer.pause();
     state.runState = 'paused';
@@ -540,11 +566,15 @@
     renderHeroPanel();
   }
 
-  function resumeLoop() {
-    if (state.runState === 'idle') {
-      startLoopFromUserGesture();
+  function resumeAllActive() {
+    const enabled = getEnabledRecords();
+    if (enabled.length === 0) return;
+
+    if (state.runState === 'idle' || !state.mountedLoopBlobUrl) {
+      syncPlaybackFromUserGesture(true);
       return;
     }
+
     AudioEngine.enforcePlaybackAudioSession();
     state.runState = 'playing';
     updateMediaSessionPlaybackState('playing');
@@ -558,24 +588,29 @@
         stopCycleProgressAnimation();
         updateMediaSessionPlaybackState('paused');
         renderHeroPanel();
-        showToast('恢复播放失败：' + (err.message || '请重试'), true);
+        showToast('恢复播放失败：' + (err.message || ''), true);
       });
     }
   }
 
-  function stopLoop() {
-    if (state.runState === 'idle') return;
+  function stopAllAndDisableSwitches() {
+    state.recordings.forEach((r) => {
+      r.enabled = false;
+    });
+    VoiceDB.setAllEnabled(false).catch(() => {});
+
     state.runState = 'idle';
     stopCycleProgressAnimation();
     unmountLoopPlayerBlobUrl();
     updateMediaSessionPlaybackState('none');
+    renderReminderList();
     renderHeroPanel();
+    showToast('已关闭全部循环提醒');
   }
 
-  // 双向同步系统锁屏 / 耳机控制 / 来电打断对 <audio> 状态的原生修改
+  // 双向同步锁屏 / 耳机 / 来电打断的原生暂停与恢复
   loopPlayer.addEventListener('pause', () => {
-    // 排除无缝替换 src 瞬间的短暂内部暂停事件
-    if (state.isSwitchingSrc || state.isPreparingWav) return;
+    if (state.isSwitchingSrc || state.isSynthesizing) return;
     if (state.runState === 'playing' && loopPlayer.paused && loopPlayer.src) {
       state.runState = 'paused';
       stopCycleProgressAnimation();
@@ -594,40 +629,52 @@
     }
   });
 
-  /* ==================== 实时硬件播放周期进度渲染（基于 audio.currentTime） ==================== */
+  /* ==================== 实时进度条与下一次播报计算（基于 audio.currentTime） ==================== */
 
   function updateCycleProgressOnce() {
     const meta = state.activeLoopMeta;
-    if (!meta || !meta.totalDuration || state.runState === 'idle') {
+    if (!meta || !meta.totalDuration || !meta.timeline || meta.timeline.length === 0 || state.runState === 'idle') {
       cycleProgressBox.classList.add('hidden');
       return;
     }
 
     cycleProgressBox.classList.remove('hidden');
-    const cur = Math.max(0, loopPlayer.currentTime % meta.totalDuration);
-    const pct = Math.min(100, Math.max(0, (cur / meta.totalDuration) * 100));
+    const total = meta.totalDuration;
+    const cur = Math.max(0, loopPlayer.currentTime % total);
+    const pct = Math.min(100, Math.max(0, (cur / total) * 100));
     cycleProgressBar.style.width = pct.toFixed(1) + '%';
 
-    if (meta.orderMode === 'play-first') {
-      if (cur < meta.voiceDuration) {
-        const remVoice = Math.ceil(meta.voiceDuration - cur);
-        cyclePhaseText.textContent = '🔊 正在播放提醒录音';
-        cycleCountdownText.textContent = `播报剩余 ${formatMMSS(remVoice)}`;
-      } else {
-        const remWait = Math.ceil(meta.totalDuration - cur);
-        cyclePhaseText.textContent = '⏳ 间隔等待中（锁屏保活）';
-        cycleCountdownText.textContent = `距下次 ${formatMMSS(remWait)}`;
+    // 1. 检查当前时刻是否正在播报某条语音
+    let activeEv = null;
+    let nextEv = null;
+    for (const ev of meta.timeline) {
+      if (cur >= ev.startSec && cur < ev.endSec) {
+        activeEv = ev;
+        break;
       }
+      if (!nextEv && ev.startSec > cur) {
+        nextEv = ev;
+      }
+    }
+
+    if (activeEv) {
+      const rem = Math.ceil(activeEv.endSec - cur);
+      cyclePhaseText.textContent = `🔊 正在播报「${activeEv.name}」`;
+      cycleCountdownText.textContent = `剩余 ${formatMMSS(rem)}`;
     } else {
-      if (cur < meta.intervalDuration) {
-        const remWait = Math.ceil(meta.intervalDuration - cur);
-        cyclePhaseText.textContent = '⏳ 间隔等待中（锁屏保活）';
-        cycleCountdownText.textContent = `距播报 ${formatMMSS(remWait)}`;
+      // 如果本轮后面没有事件了，下一次就是循环回到开头后的第一条事件
+      let waitSec;
+      let nextName;
+      if (nextEv) {
+        waitSec = Math.ceil(nextEv.startSec - cur);
+        nextName = nextEv.name;
       } else {
-        const remVoice = Math.ceil(meta.totalDuration - cur);
-        cyclePhaseText.textContent = '🔊 正在播放提醒录音';
-        cycleCountdownText.textContent = `播报剩余 ${formatMMSS(remVoice)}`;
+        const firstEv = meta.timeline[0];
+        waitSec = Math.ceil(total - cur + firstEv.startSec);
+        nextName = firstEv.name;
       }
+      cyclePhaseText.textContent = `⏳ 下次播报「${nextName}」`;
+      cycleCountdownText.textContent = `倒计时 ${formatMMSS(waitSec)}`;
     }
   }
 
@@ -648,13 +695,13 @@
     }
   }
 
-  /* ==================== 录音管理与试听逻辑 ==================== */
+  /* ==================== 录制新语音提醒与试听 ==================== */
 
   async function toggleRecording() {
     if (!state.isRecording) {
-      // 开始录音前，先停止正在进行的循环播放或试听，防止扬声器声音被录进麦克风
-      if (state.runState !== 'idle') {
-        stopLoop();
+      // 录音前暂停正在播放的提醒与试听，防止回录外放声音
+      if (state.runState === 'playing') {
+        pauseAllActive();
       }
       clearPreviewPlayback();
 
@@ -669,7 +716,6 @@
         showToast(err.message || '无法启动麦克风，请检查 Safari 麦克风权限', true);
       }
     } else {
-      // 停止录音并保存到 IndexedDB
       stopRecordTimerRaf();
       btnRecordToggle.disabled = true;
       recordBtnText.textContent = '正在编码保存…';
@@ -683,7 +729,11 @@
         const id = 'rec_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
         const newRecord = {
           id,
-          name: `提醒录音 ${nextIndex}`,
+          name: `提醒语音 ${nextIndex}`,
+          note: '',
+          intervalSeconds: 60,
+          orderMode: 'play-first',
+          enabled: false,
           createdAt: Date.now(),
           duration: result.duration,
           mimeType: result.mimeType,
@@ -692,19 +742,19 @@
         };
 
         await VoiceDB.saveRecording(newRecord);
-
-        // 直接写入 16kHz 内存解码缓存，省去二次解码耗时
-        state.decodedCache = {
-          id: newRecord.id,
+        state.decodedMap.set(newRecord.id, {
           samples: result.samples16k,
           duration: result.duration
-        };
+        });
 
         state.recordings.unshift(newRecord);
-        selectRecording(newRecord.id, false);
         renderRecordButton();
-        renderRecordingList();
-        showToast(`已保存「${newRecord.name}」并自动就绪`);
+        renderReminderList();
+        renderHeroPanel();
+
+        // 录完顺手弹出专属设置框，方便直接填标题、自由备注和定时时间
+        openEditModal(newRecord.id, true);
+        showToast('录音已保存，请设置名称、备注与间隔');
       } catch (err) {
         state.isRecording = false;
         btnRecordToggle.disabled = false;
@@ -719,8 +769,7 @@
     const startTs = performance.now();
     const step = () => {
       if (!state.isRecording) return;
-      const elapsedSec = (performance.now() - startTs) / 1000;
-      recordTimerEl.textContent = formatMMSS(elapsedSec);
+      recordTimerEl.textContent = formatMMSS((performance.now() - startTs) / 1000);
       state.recordRafId = requestAnimationFrame(step);
     };
     recordTimerEl.textContent = '00:00';
@@ -734,26 +783,12 @@
     }
   }
 
-  function selectRecording(id, showFeedback = true) {
-    if (!state.recordings.some((r) => r.id === id)) return;
-    state.selectedId = id;
-    localStorage.setItem(STORAGE_KEYS.SELECTED_ID, id);
-    renderRecordingList();
-    renderHeroPanel();
-    prepareWavInBackground();
-    if (showFeedback) {
-      const rec = getSelectedRecord();
-      if (rec) showToast(`已选中「${rec.name}」`);
-    }
-  }
-
   function togglePreviewRecording(id) {
     if (state.isRecording) {
       showToast('正在录音中，请先停止录音', true);
       return;
     }
 
-    // 若点击正在试听的同一条，则停止试听
     if (state.previewingId === id) {
       clearPreviewPlayback();
       return;
@@ -762,9 +797,8 @@
     const rec = state.recordings.find((r) => r.id === id);
     if (!rec) return;
 
-    // 试听时暂停主循环，避免声音重叠
     if (state.runState === 'playing') {
-      pauseLoop();
+      pauseAllActive();
     }
 
     clearPreviewPlayback();
@@ -774,84 +808,145 @@
     const url = URL.createObjectURL(blob);
     state.previewBlobUrl = url;
     state.previewingId = id;
-    renderRecordingList();
+    renderReminderList();
 
     previewPlayer.src = url;
     const p = previewPlayer.play();
     if (p && typeof p.catch === 'function') {
       p.catch((err) => {
         clearPreviewPlayback();
-        showToast('试听播放失败：' + (err.message || '格式不受支持'), true);
+        showToast('试听失败：' + (err.message || ''), true);
       });
     }
   }
 
-  previewPlayer.addEventListener('ended', () => {
-    clearPreviewPlayback();
-  });
+  previewPlayer.addEventListener('ended', clearPreviewPlayback);
+  previewPlayer.addEventListener('error', clearPreviewPlayback);
 
-  previewPlayer.addEventListener('error', () => {
-    clearPreviewPlayback();
-  });
+  /* ==================== 单条专属设置与自由备注抽屉 ==================== */
 
-  /* ==================== 重命名与删除模态框 ==================== */
+  function syncEditTimeInputs() {
+    const mins = Math.floor(state.editDraftSeconds / 60);
+    const secs = state.editDraftSeconds % 60;
+    editMinutesInput.value = String(mins);
+    editSecondsInput.value = String(secs).padStart(2, '0');
+    editIntervalPreview.textContent = `每 ${formatIntervalCN(state.editDraftSeconds)}`;
 
-  function openRenameModal(id) {
-    const rec = state.recordings.find((r) => r.id === id);
-    if (!rec) return;
-    state.editingId = id;
-    inputRename.value = rec.name;
-    modalRename.classList.remove('hidden');
-    requestAnimationFrame(() => {
-      inputRename.focus();
-      inputRename.select();
+    editPresetBtns.forEach((btn) => {
+      const s = parseInt(btn.dataset.seconds, 10);
+      btn.classList.toggle('active', s === state.editDraftSeconds);
     });
   }
 
-  function closeRenameModal() {
-    state.editingId = null;
-    modalRename.classList.add('hidden');
-    inputRename.blur();
+  function syncEditOrderButtons() {
+    editOrderBtns.forEach((btn) => {
+      const active = btn.dataset.order === state.editDraftOrder;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-checked', active ? 'true' : 'false');
+    });
   }
 
-  async function confirmRename() {
+  function readEditInputsToDraft() {
+    let mins = parseInt(editMinutesInput.value, 10);
+    let secs = parseInt(editSecondsInput.value, 10);
+    if (!Number.isFinite(mins) || mins < 0) mins = 0;
+    if (mins > 120) mins = 120;
+    if (!Number.isFinite(secs) || secs < 0) secs = 0;
+    if (secs > 59) {
+      mins = Math.min(120, mins + Math.floor(secs / 60));
+      secs = secs % 60;
+    }
+    let total = mins * 60 + secs;
+    if (total < 1) total = 1;
+    if (total > 7200) total = 7200;
+    state.editDraftSeconds = total;
+    syncEditTimeInputs();
+  }
+
+  function openEditModal(id, isNewlyRecorded = false) {
+    const rec = state.recordings.find((r) => r.id === id);
+    if (!rec) return;
+
+    state.editingId = id;
+    state.editDraftSeconds = clampInterval(rec.intervalSeconds);
+    state.editDraftOrder = rec.orderMode === 'wait-first' ? 'wait-first' : 'play-first';
+
+    modalEditTitle.textContent = isNewlyRecorded ? '新录音设置与备注' : '设置提醒与备注';
+    editNameInput.value = rec.name;
+    editNoteInput.value = rec.note || '';
+    syncEditTimeInputs();
+    syncEditOrderButtons();
+
+    modalEdit.classList.remove('hidden');
+  }
+
+  function closeEditModal() {
+    state.editingId = null;
+    modalEdit.classList.add('hidden');
+    editNameInput.blur();
+    editNoteInput.blur();
+  }
+
+  function saveEditModal() {
     const id = state.editingId;
     if (!id) return;
-    const trimmed = inputRename.value.trim();
-    if (!trimmed) {
-      showToast('录音名称不能为空', true);
-      return;
+    const rec = state.recordings.find((r) => r.id === id);
+    if (!rec) return;
+
+    readEditInputsToDraft();
+    const newName = editNameInput.value.trim() || rec.name;
+    const newNote = editNoteInput.value.trim();
+    const newInterval = state.editDraftSeconds;
+    const newOrder = state.editDraftOrder;
+
+    const audioParamsChanged =
+      rec.intervalSeconds !== newInterval || rec.orderMode !== newOrder;
+
+    rec.name = newName;
+    rec.note = newNote;
+    rec.intervalSeconds = newInterval;
+    rec.orderMode = newOrder;
+
+    // 异步持久化到 IndexedDB
+    VoiceDB.updateRecordingFields(id, {
+      name: newName,
+      note: newNote,
+      intervalSeconds: newInterval,
+      orderMode: newOrder
+    }).catch((err) => {
+      showToast(err.message || '保存设置失败', true);
+    });
+
+    closeEditModal();
+    renderReminderList();
+    renderHeroPanel();
+
+    // 若这条提醒当前正处于开启状态：
+    if (rec.enabled) {
+      if (state.runState === 'playing') {
+        if (audioParamsChanged) {
+          // 在本次点击「保存设置」的用户手势栈内直接无缝重合成并热更新音频流！
+          syncPlaybackFromUserGesture(true);
+          showToast(`已更新「${rec.name}」并同步生效`);
+          return;
+        } else {
+          syncMediaSessionMetadata();
+        }
+      } else {
+        prewarmEnabledWav();
+      }
     }
 
-    try {
-      await VoiceDB.renameRecording(id, trimmed);
-      const rec = state.recordings.find((r) => r.id === id);
-      if (rec) {
-        rec.name = trimmed;
-      }
-      if (state.preparedWav.meta && state.preparedWav.meta.recId === id) {
-        state.preparedWav.meta.recName = trimmed;
-      }
-      if (state.activeLoopMeta && state.activeLoopMeta.recId === id) {
-        state.activeLoopMeta.recName = trimmed;
-      }
-      closeRenameModal();
-      renderRecordingList();
-      renderHeroPanel();
-      if (state.selectedId === id && state.runState !== 'idle') {
-        syncMediaSessionMetadata();
-      }
-      showToast('已更新名称');
-    } catch (err) {
-      showToast(err.message || '重命名失败', true);
-    }
+    showToast(`已保存「${rec.name}」设置`);
   }
+
+  /* ==================== 删除确认弹窗 ==================== */
 
   function openDeleteModal(id) {
     const rec = state.recordings.find((r) => r.id === id);
     if (!rec) return;
     state.deletingId = id;
-    modalDeleteDesc.textContent = `确定要删除「${rec.name}」吗？删除后本地数据将无法恢复。`;
+    modalDeleteDesc.textContent = `确定要删除「${rec.name}」吗？删除后本地语音与备注将无法恢复。`;
     modalDelete.classList.remove('hidden');
   }
 
@@ -860,192 +955,118 @@
     modalDelete.classList.add('hidden');
   }
 
-  async function confirmDelete() {
+  function confirmDelete() {
     const id = state.deletingId;
     if (!id) return;
 
-    try {
-      await VoiceDB.deleteRecording(id);
+    const target = state.recordings.find((r) => r.id === id);
+    const wasEnabled = target ? target.enabled : false;
 
-      if (state.previewingId === id) {
-        clearPreviewPlayback();
+    if (state.previewingId === id) {
+      clearPreviewPlayback();
+    }
+    state.decodedMap.delete(id);
+    state.recordings = state.recordings.filter((r) => r.id !== id);
+
+    VoiceDB.deleteRecording(id).catch((err) => {
+      showToast(err.message || '删除数据库记录失败', true);
+    });
+
+    closeDeleteModal();
+    renderReminderList();
+
+    if (wasEnabled) {
+      const stillEnabled = getEnabledRecords();
+      if (stillEnabled.length === 0) {
+        syncPlaybackFromUserGesture(false);
+      } else if (state.runState === 'playing') {
+        syncPlaybackFromUserGesture(true);
+      } else {
+        prewarmEnabledWav();
       }
-      if (state.decodedCache && state.decodedCache.id === id) {
-        state.decodedCache = null;
-      }
-
-      const wasSelected = state.selectedId === id;
-      state.recordings = state.recordings.filter((r) => r.id !== id);
-
-      if (wasSelected) {
-        if (state.runState !== 'idle') {
-          stopLoop();
-        }
-        state.selectedId = state.recordings.length > 0 ? state.recordings[0].id : null;
-        if (state.selectedId) {
-          localStorage.setItem(STORAGE_KEYS.SELECTED_ID, state.selectedId);
-        } else {
-          localStorage.removeItem(STORAGE_KEYS.SELECTED_ID);
-        }
-        prepareWavInBackground();
-      }
-
-      closeDeleteModal();
-      renderRecordingList();
+    } else {
       renderHeroPanel();
-      showToast('录音已删除');
-    } catch (err) {
-      showToast(err.message || '删除失败', true);
-    }
-  }
-
-  /* ==================== 间隔输入与顺序开关交互 ==================== */
-
-  function syncTimeInputsFromState() {
-    const mins = Math.floor(state.intervalSeconds / 60);
-    const secs = state.intervalSeconds % 60;
-    inputMinutes.value = String(mins);
-    inputSeconds.value = String(secs).padStart(2, '0');
-    renderPresetHighlight();
-  }
-
-  function commitTimeInputs(triggerPrepare = true) {
-    let mins = parseInt(inputMinutes.value, 10);
-    let secs = parseInt(inputSeconds.value, 10);
-    if (!Number.isFinite(mins) || mins < 0) mins = 0;
-    if (mins > 120) mins = 120;
-    if (!Number.isFinite(secs) || secs < 0) secs = 0;
-    if (secs > 59) {
-      mins = Math.min(120, mins + Math.floor(secs / 60));
-      secs = secs % 60;
     }
 
-    let total = mins * 60 + secs;
-    if (total < 1) {
-      total = 1;
-      mins = 0;
-      secs = 1;
-      showToast('循环间隔最短为 1 秒');
-    } else if (total > 7200) {
-      total = 7200;
-      mins = 120;
-      secs = 0;
-      showToast('单次间隔最长支持 120 分钟');
-    }
-
-    state.intervalSeconds = total;
-    localStorage.setItem(STORAGE_KEYS.INTERVAL_SEC, String(total));
-    syncTimeInputsFromState();
-    renderHeroPanel();
-
-    if (triggerPrepare) {
-      prepareWavInBackground();
-    }
+    showToast('已删除该条提醒');
   }
 
-  function applyIntervalSeconds(sec) {
-    state.intervalSeconds = clampInterval(sec);
-    localStorage.setItem(STORAGE_KEYS.INTERVAL_SEC, String(state.intervalSeconds));
-    syncTimeInputsFromState();
-    renderHeroPanel();
-    prepareWavInBackground();
-  }
-
-  function applyOrderMode(mode) {
-    const normalized = mode === 'wait-first' ? 'wait-first' : 'play-first';
-    if (state.orderMode === normalized) return;
-    state.orderMode = normalized;
-    localStorage.setItem(STORAGE_KEYS.ORDER_MODE, normalized);
-    renderOrderOptions();
-    renderHeroPanel();
-    prepareWavInBackground();
-  }
-
-  /* ==================== UI 渲染函数 ==================== */
-
-  function renderPresetHighlight() {
-    presetBtns.forEach((btn) => {
-      const s = parseInt(btn.dataset.seconds, 10);
-      btn.classList.toggle('active', s === state.intervalSeconds);
-    });
-  }
-
-  function renderOrderOptions() {
-    orderOptionBtns.forEach((btn) => {
-      const active = btn.dataset.order === state.orderMode;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-checked', active ? 'true' : 'false');
-    });
-  }
+  /* ==================== UI 渲染 ==================== */
 
   function renderRecordButton() {
     btnRecordToggle.classList.toggle('is-recording', state.isRecording);
     if (state.isRecording) {
-      recordBtnText.textContent = '正在录音 · 点击停止';
+      recordBtnText.textContent = '正在录音 · 点击停止保存';
       recordTimerEl.classList.remove('hidden');
     } else {
-      recordBtnText.textContent = '点击开始新录音';
+      recordBtnText.textContent = '录制新的循环提醒语音';
       recordTimerEl.classList.add('hidden');
     }
   }
 
   function renderHeroPanel() {
-    const rec = getSelectedRecord();
+    const enabled = getEnabledRecords();
 
     // 1. 状态胶囊
     runStatusPill.className = 'status-pill';
     if (state.runState === 'playing') {
       runStatusPill.classList.add('status-playing');
-      runStatusLabel.textContent = '无限循环运行中';
+      runStatusLabel.textContent = `运行中 · ${enabled.length} 条生效`;
     } else if (state.runState === 'paused') {
       runStatusPill.classList.add('status-paused');
-      runStatusLabel.textContent = '已暂停循环';
-    } else if (state.isPreparingWav) {
+      runStatusLabel.textContent = `已暂停 · ${enabled.length} 条开启`;
+    } else if (state.isSynthesizing) {
       runStatusPill.classList.add('status-preparing');
-      runStatusLabel.textContent = '正在预合成音频流…';
+      runStatusLabel.textContent = '正在合成音频流…';
     } else {
       runStatusPill.classList.add('status-idle');
-      runStatusLabel.textContent = '待机就绪';
+      runStatusLabel.textContent = enabled.length > 0 ? `${enabled.length} 条待恢复` : '待机中';
     }
 
-    // 2. 右上角 WAV 体积与状态提示
-    if (!rec) {
-      wavReadyTag.textContent = '等待选择录音';
-    } else if (state.isPreparingWav) {
+    // 2. 右上角 WAV 体积提示
+    if (enabled.length === 0) {
+      wavReadyTag.textContent = '未开启提醒';
+    } else if (state.isSynthesizing) {
       wavReadyTag.textContent = '16kHz WAV 合成中…';
-    } else if (state.preparedWav.meta && state.preparedWav.meta.recId === rec.id) {
+    } else if (state.activeLoopMeta) {
+      wavReadyTag.textContent = `WAV · ${formatBytes(state.activeLoopMeta.byteSize)}`;
+    } else if (state.preparedWav.meta) {
       wavReadyTag.textContent = `WAV 就绪 · ${formatBytes(state.preparedWav.meta.byteSize)}`;
     } else {
       wavReadyTag.textContent = '准备就绪';
     }
 
-    // 3. 当前选中录音信息与摘要标签
-    if (rec) {
-      currentRecNameEl.textContent = rec.name;
-      currentRecNameEl.classList.remove('empty');
+    // 3. 摘要说明文字
+    if (state.recordings.length === 0) {
+      heroSummaryText.textContent = '点击下方红色按钮录下你的第一条提醒语音，可录制多条并各自设定独立间隔与备注。';
+    } else if (enabled.length === 0) {
+      heroSummaryText.textContent = '打开下方任意一条提醒右侧的绿色开关即可开始无限循环；支持随时关掉一条换另一条，或多条同时运行。';
+    } else if (enabled.length === 1) {
+      const r = enabled[0];
+      heroSummaryText.textContent = `当前开启：「${r.name}」每 ${formatIntervalCN(r.intervalSeconds)} 循环${r.note ? ' · ' + r.note : ''}`;
     } else {
-      currentRecNameEl.textContent = '尚未选择录音，请先在下方录制';
-      currentRecNameEl.classList.add('empty');
+      const summary = enabled.map((r) => `「${r.name}」${formatIntervalCompact(r.intervalSeconds)}`).join(' + ');
+      heroSummaryText.textContent = `当前同时循环：${summary}`;
     }
 
-    summaryIntervalEl.textContent = `每 ${formatIntervalCN(state.intervalSeconds)} 循环`;
-    summaryOrderEl.textContent =
-      state.orderMode === 'play-first' ? '立即播放第一遍' : '先等待间隔再播放';
-
-    // 4. 控制按钮切换
+    // 4. 控制区显隐
     if (state.runState === 'idle') {
-      btnStartLoop.classList.remove('hidden');
       runningControls.classList.add('hidden');
       cycleProgressBox.classList.add('hidden');
-      btnStartLoop.disabled = !rec;
+      if (enabled.length > 0) {
+        btnRestoreEnabled.classList.remove('hidden');
+        restoreBtnText.textContent = `一键启动已开启的 ${enabled.length} 条提醒`;
+      } else {
+        btnRestoreEnabled.classList.add('hidden');
+      }
     } else {
-      btnStartLoop.classList.add('hidden');
+      btnRestoreEnabled.classList.add('hidden');
       runningControls.classList.remove('hidden');
 
       if (state.runState === 'playing') {
         btnPauseResume.classList.remove('is-resume');
         pauseResumeIcon.textContent = '⏸';
-        pauseResumeText.textContent = '暂停';
+        pauseResumeText.textContent = '暂停全部';
       } else {
         btnPauseResume.classList.add('is-resume');
         pauseResumeIcon.textContent = '▶';
@@ -1055,65 +1076,79 @@
     }
   }
 
-  function renderRecordingList() {
-    recordingCountEl.textContent = `${state.recordings.length} 条本地保存`;
+  function renderReminderList() {
+    const enabledCount = getEnabledRecords().length;
+    recordingCountEl.textContent =
+      enabledCount > 0
+        ? `共 ${state.recordings.length} 条 · ${enabledCount} 条已开`
+        : `${state.recordings.length} 条本地保存`;
 
     if (state.recordings.length === 0) {
-      recordingListEl.innerHTML = `
+      reminderListEl.innerHTML = `
         <div class="empty-list-box">
-          <p>暂无本地录音记录</p>
-          <p style="margin-top:4px;font-size:0.78rem;color:#64748B;">点击上方红色大按钮录下一句提醒语，刷新或断网都不会丢失</p>
+          <p>还没有创建任何循环提醒</p>
+          <p>点上方红色按钮录制多条语音，每一条都能独立设置间隔、写自由备注并一键开关</p>
         </div>
       `;
       return;
     }
 
-    recordingListEl.innerHTML = state.recordings
+    reminderListEl.innerHTML = state.recordings
       .map((rec) => {
-        const isSelected = rec.id === state.selectedId;
+        const isEnabled = Boolean(rec.enabled);
         const isPreviewing = rec.id === state.previewingId;
+        const intervalStr = formatIntervalCN(rec.intervalSeconds);
+        const orderLabel = rec.orderMode === 'wait-first' ? '先等间隔' : '立即首播';
         const durStr = formatMMSS(Math.max(1, Math.round(rec.duration || 1)));
-        const sizeStr = formatBytes(rec.size);
-        const dateStr = formatDateShort(rec.createdAt);
+        const hasNote = Boolean(rec.note && rec.note.trim());
+
+        const noteHtml = hasNote
+          ? `<div class="reminder-note">📝 ${escapeHtml(rec.note)}</div>`
+          : `<div class="reminder-note-empty">+ 点击此处添加备注或修改间隔…</div>`;
 
         return `
-          <div class="rec-item ${isSelected ? 'selected' : ''}" role="listitem" data-id="${escapeHtml(rec.id)}">
-            <button type="button" class="rec-main-select" data-action="select" data-id="${escapeHtml(rec.id)}">
-              <span class="rec-check" aria-hidden="true">✓</span>
-              <div class="rec-info">
-                <div class="rec-title-row">
-                  <span class="rec-title">${escapeHtml(rec.name)}</span>
+          <article class="reminder-card ${isEnabled ? 'is-enabled' : ''}" role="listitem" data-id="${escapeHtml(rec.id)}">
+            <div class="reminder-top">
+              <button type="button" class="reminder-info-btn" data-action="edit" data-id="${escapeHtml(rec.id)}" aria-label="编辑提醒与备注">
+                <div class="reminder-interval-row">
+                  <span class="reminder-interval-big">每 ${escapeHtml(intervalStr)}</span>
+                  <span class="reminder-badge">${escapeHtml(orderLabel)}</span>
                 </div>
-                <div class="rec-meta">时长 ${durStr} · ${sizeStr} · ${dateStr}</div>
-              </div>
-            </button>
-            <div class="rec-actions">
+                <div class="reminder-name-row">
+                  <span class="reminder-name">${escapeHtml(rec.name)}</span>
+                  <span class="reminder-voice-len">语音 ${durStr}</span>
+                </div>
+                ${noteHtml}
+              </button>
+
+              <button
+                type="button"
+                class="ios-switch ${isEnabled ? 'on' : ''}"
+                role="switch"
+                aria-checked="${isEnabled ? 'true' : 'false'}"
+                aria-label="${isEnabled ? '关闭' : '开启'} ${escapeHtml(rec.name)}"
+                data-action="toggle"
+                data-id="${escapeHtml(rec.id)}"
+              ></button>
+            </div>
+
+            <div class="reminder-actions">
+              <button type="button" class="rec-action-btn" data-action="edit" data-id="${escapeHtml(rec.id)}">
+                <span>⚙ 时间与备注</span>
+              </button>
               <button
                 type="button"
                 class="rec-action-btn ${isPreviewing ? 'is-previewing' : ''}"
                 data-action="preview"
                 data-id="${escapeHtml(rec.id)}"
               >
-                <span>${isPreviewing ? '⏹ 停止试听' : '🔈 试听'}</span>
+                <span>${isPreviewing ? '⏹ 停试听' : '🔈 试听'}</span>
               </button>
-              <button
-                type="button"
-                class="rec-action-btn"
-                data-action="rename"
-                data-id="${escapeHtml(rec.id)}"
-              >
-                <span>✎ 重命名</span>
-              </button>
-              <button
-                type="button"
-                class="rec-action-btn danger"
-                data-action="delete"
-                data-id="${escapeHtml(rec.id)}"
-              >
+              <button type="button" class="rec-action-btn danger" data-action="delete" data-id="${escapeHtml(rec.id)}">
                 <span>🗑 删除</span>
               </button>
             </div>
-          </div>
+          </article>
         `;
       })
       .join('');
@@ -1122,92 +1157,78 @@
   /* ==================== 事件绑定 ==================== */
 
   function bindEvents() {
-    // 主循环控制
-    btnStartLoop.addEventListener('click', startLoopFromUserGesture);
+    // 总控区
+    btnRestoreEnabled.addEventListener('click', () => {
+      syncPlaybackFromUserGesture(true);
+    });
     btnPauseResume.addEventListener('click', () => {
-      if (state.runState === 'playing') {
-        pauseLoop();
-      } else {
-        resumeLoop();
-      }
+      if (state.runState === 'playing') pauseAllActive();
+      else resumeAllActive();
     });
-    btnStopLoop.addEventListener('click', stopLoop);
+    btnStopAll.addEventListener('click', stopAllAndDisableSwitches);
 
-    // 分钟/秒钟输入框与步进按钮
-    [inputMinutes, inputSeconds].forEach((input) => {
-      input.addEventListener('focus', () => {
-        input.select();
-      });
-      input.addEventListener('change', () => {
-        commitTimeInputs(true);
-      });
-      input.addEventListener('blur', () => {
-        commitTimeInputs(true);
-      });
-    });
-
-    stepBtns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const target = btn.dataset.stepTarget;
-        const delta = parseInt(btn.dataset.delta, 10) || 0;
-        let current = state.intervalSeconds;
-        if (target === 'minutes') {
-          current += delta * 60;
-        } else {
-          current += delta;
-        }
-        applyIntervalSeconds(Math.max(1, current));
-      });
-    });
-
-    // 快捷预设按钮
-    presetBtns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const sec = parseInt(btn.dataset.seconds, 10);
-        if (sec > 0) applyIntervalSeconds(sec);
-      });
-    });
-
-    // 循环顺序选项
-    orderOptionBtns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        applyOrderMode(btn.dataset.order);
-      });
-    });
-
-    // 录音开关
+    // 录音按钮
     btnRecordToggle.addEventListener('click', toggleRecording);
 
-    // 列表事件委托（选中、试听、重命名、删除）
-    recordingListEl.addEventListener('click', (e) => {
-      const actionBtn = e.target.closest('[data-action]');
-      if (!actionBtn) return;
-      const action = actionBtn.dataset.action;
-      const id = actionBtn.dataset.id;
+    // 提醒卡片列表事件委托
+    reminderListEl.addEventListener('click', (e) => {
+      const actionEl = e.target.closest('[data-action]');
+      if (!actionEl) return;
+      const action = actionEl.dataset.action;
+      const id = actionEl.dataset.id;
       if (!id) return;
 
-      if (action === 'select') {
-        selectRecording(id, true);
+      if (action === 'toggle') {
+        toggleReminderSwitch(id);
+      } else if (action === 'edit') {
+        openEditModal(id, false);
       } else if (action === 'preview') {
         togglePreviewRecording(id);
-      } else if (action === 'rename') {
-        openRenameModal(id);
       } else if (action === 'delete') {
         openDeleteModal(id);
       }
     });
 
-    // 重命名弹窗
-    btnRenameCancel.addEventListener('click', closeRenameModal);
-    btnRenameConfirm.addEventListener('click', confirmRename);
-    inputRename.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        confirmRename();
-      }
+    // 编辑抽屉内部事件
+    btnEditCloseX.addEventListener('click', closeEditModal);
+    btnEditCancel.addEventListener('click', closeEditModal);
+    btnEditSave.addEventListener('click', saveEditModal);
+    modalEdit.addEventListener('click', (e) => {
+      if (e.target === modalEdit) closeEditModal();
     });
-    modalRename.addEventListener('click', (e) => {
-      if (e.target === modalRename) closeRenameModal();
+
+    [editMinutesInput, editSecondsInput].forEach((inp) => {
+      inp.addEventListener('focus', () => inp.select());
+      inp.addEventListener('change', readEditInputsToDraft);
+      inp.addEventListener('blur', readEditInputsToDraft);
+    });
+
+    editStepBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.stepTarget;
+        const delta = parseInt(btn.dataset.delta, 10) || 0;
+        let sec = state.editDraftSeconds;
+        sec += target === 'minutes' ? delta * 60 : delta;
+        state.editDraftSeconds = clampInterval(sec);
+        syncEditTimeInputs();
+      });
+    });
+
+    editPresetBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const s = parseInt(btn.dataset.seconds, 10);
+        if (s > 0) {
+          state.editDraftSeconds = clampInterval(s);
+          syncEditTimeInputs();
+        }
+      });
+    });
+
+    editOrderBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.editDraftOrder = btn.dataset.order === 'wait-first' ? 'wait-first' : 'play-first';
+        syncEditOrderButtons();
+      });
     });
 
     // 删除确认弹窗
@@ -1217,19 +1238,17 @@
       if (e.target === modalDelete) closeDeleteModal();
     });
 
-    // 主屏幕引导提示关闭
+    // 主屏幕安装提示关闭
     closeInstallTipBtn.addEventListener('click', () => {
       installTip.classList.add('hidden');
       localStorage.setItem(STORAGE_KEYS.DISMISS_TIP, '1');
     });
 
-    // 锁屏唤醒回到前台时，立即校准一次进度条显示
+    // 锁屏唤醒回前台校准进度显示
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && state.runState !== 'idle') {
         updateCycleProgressOnce();
-        if (state.runState === 'playing') {
-          startCycleProgressAnimation();
-        }
+        if (state.runState === 'playing') startCycleProgressAnimation();
       }
     });
   }
@@ -1252,24 +1271,31 @@
     }
 
     if ('serviceWorker' in navigator) {
+      let swReloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!swReloading && !state.isRecording && state.runState === 'idle') {
+          swReloading = true;
+          window.location.reload();
+        }
+      });
+
       window.addEventListener('load', () => {
         navigator.serviceWorker
           .register('./sw.js', { scope: './' })
-          .then(() => {
-            if (!isStandalone) {
-              pwaStatusText.textContent = '离线缓存就绪';
-            }
+          .then((reg) => {
+            if (!isStandalone) pwaStatusText.textContent = '离线缓存就绪';
+            try {
+              reg.update();
+            } catch (_) {}
           })
           .catch(() => {});
       });
     }
   }
 
-  /* ==================== 应用初始化 ==================== */
+  /* ==================== 初始化 ==================== */
 
   async function initApp() {
-    syncTimeInputsFromState();
-    renderOrderOptions();
     renderRecordButton();
     bindEvents();
     bindMediaSessionHandlers();
@@ -1278,25 +1304,15 @@
     try {
       const records = await VoiceDB.getAllRecordings();
       state.recordings = records;
-
-      // 校验上次选中的录音是否仍存在，不存在则默认选中第一条
-      if (state.selectedId && !records.some((r) => r.id === state.selectedId)) {
-        state.selectedId = null;
-      }
-      if (!state.selectedId && records.length > 0) {
-        state.selectedId = records[0].id;
-        localStorage.setItem(STORAGE_KEYS.SELECTED_ID, state.selectedId);
-      }
-
-      renderRecordingList();
+      renderReminderList();
       renderHeroPanel();
 
-      // 页面加载后立即在后台预合成好当前选中录音的 WAV Blob URL，随时等待用户一键启动
-      if (state.selectedId) {
-        prepareWavInBackground();
+      // 若有上次开启的提醒，提前在后台预解码合成，点「一键启动」时同步秒响
+      if (getEnabledRecords().length > 0) {
+        prewarmEnabledWav();
       }
     } catch (err) {
-      renderRecordingList();
+      renderReminderList();
       renderHeroPanel();
       showToast(err.message || '初始化本地数据库失败', true);
     }

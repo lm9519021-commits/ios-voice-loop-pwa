@@ -1,5 +1,5 @@
 /* ==========================================================================
-   style.css - iPhone 灵动岛与底部安全区深度适配 · 单手盲操深色主题
+   style.css - iPhone 灵动岛与底部安全区深度适配 · 闹钟式多提醒深色主题
    零外部字体与 CDN 依赖，使用 iOS 原生 -apple-system 系统字体栈
    ========================================================================== */
 
@@ -9,7 +9,7 @@
   --bg-card-elevated: #1B2233;
   --bg-input: #0D111B;
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-active: rgba(16, 185, 129, 0.55);
+  --border-active: rgba(16, 185, 129, 0.58);
 
   --text-primary: #F8FAFC;
   --text-secondary: #94A3B8;
@@ -30,7 +30,6 @@
   --radius-md: 12px;
   --radius-sm: 10px;
 
-  /* 适配 iPhone 灵动岛（Dynamic Island）与底部 Home Indicator 安全距离 */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
@@ -87,7 +86,7 @@ button:disabled {
   display: none !important;
 }
 
-/* 主容器与安全区域内边距 */
+/* 主容器与 iPhone 安全区 */
 .app-shell {
   max-width: 520px;
   margin: 0 auto;
@@ -95,7 +94,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   padding-top: calc(var(--safe-top) + 12px);
-  padding-bottom: calc(var(--safe-bottom) + 24px);
+  padding-bottom: calc(var(--safe-bottom) + 28px);
   padding-left: calc(var(--safe-left) + 16px);
   padding-right: calc(var(--safe-right) + 16px);
 }
@@ -181,22 +180,23 @@ button:disabled {
 }
 
 .icon-close-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--text-secondary);
-  font-size: 0.95rem;
+  font-size: 1rem;
   flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.06);
 }
 
-/* 主体卡片区 */
+/* 主体区 */
 .main-content {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   flex: 1;
 }
 
@@ -204,7 +204,7 @@ button:disabled {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xl);
-  padding: 18px;
+  padding: 16px 18px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.32);
 }
 
@@ -213,20 +213,19 @@ button:disabled {
   border-color: rgba(255, 255, 255, 0.11);
 }
 
-/* 运行状态药丸徽章 */
 .status-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .status-pill {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 12px;
+  padding: 5px 12px;
   border-radius: 999px;
   font-size: 0.82rem;
   font-weight: 700;
@@ -281,75 +280,31 @@ button:disabled {
 }
 
 .wav-meta-tag {
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
-/* 当前选中信息 */
-.selected-summary {
-  background: rgba(7, 10, 18, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: var(--radius-lg);
-  padding: 14px;
-  margin-bottom: 14px;
-}
-
-.summary-caption {
-  font-size: 0.76rem;
-  color: var(--text-secondary);
-  margin-bottom: 4px;
-}
-
-.current-rec-name {
-  font-size: 1.22rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  word-break: break-word;
-  margin-bottom: 10px;
-}
-
-.current-rec-name.empty {
-  color: var(--text-muted);
-  font-size: 1rem;
-  font-weight: 500;
-}
-
-.summary-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 10px;
-  border-radius: 8px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  background: rgba(255, 255, 255, 0.07);
+.hero-summary-text {
+  font-size: 0.88rem;
   color: #CBD5E1;
+  line-height: 1.5;
 }
 
-.chip-accent {
-  background: rgba(16, 185, 129, 0.15);
-  color: var(--accent-bright);
-}
-
-/* 实时周期进度条 */
+/* 实时进度条 */
 .cycle-progress-box {
-  background: rgba(16, 185, 129, 0.07);
-  border: 1px solid rgba(16, 185, 129, 0.2);
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.22);
   border-radius: var(--radius-md);
   padding: 11px 13px;
-  margin-bottom: 14px;
+  margin-top: 12px;
 }
 
 .cycle-phase-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   font-size: 0.84rem;
   font-weight: 600;
   margin-bottom: 8px;
@@ -357,12 +312,16 @@ button:disabled {
 
 .cycle-phase-text {
   color: #A7F3D0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cycle-countdown-text {
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
   font-weight: 700;
+  flex-shrink: 0;
 }
 
 .progress-track {
@@ -381,7 +340,7 @@ button:disabled {
   transition: width 0.15s linear;
 }
 
-/* 大按钮系统（单手盲操：最小高度 60px） */
+/* 大按钮系统 */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -389,32 +348,39 @@ button:disabled {
   gap: 10px;
   border-radius: var(--radius-lg);
   font-weight: 700;
-  font-size: 1.05rem;
+  font-size: 1.02rem;
   transition: transform 0.1s ease, background-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .btn-giant {
   width: 100%;
-  min-height: 62px;
+  min-height: 60px;
   padding: 14px 20px;
-  font-size: 1.12rem;
+  font-size: 1.08rem;
+}
+
+.btn-large {
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 16px;
+  font-size: 0.98rem;
 }
 
 .btn-svg {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   flex-shrink: 0;
 }
 
 .btn-symbol {
-  font-size: 1.2rem;
+  font-size: 1.1rem;
   line-height: 1;
 }
 
 .btn-primary {
   background: linear-gradient(135deg, #10B981 0%, #059669 100%);
   color: #FFFFFF;
-  box-shadow: 0 8px 22px rgba(16, 185, 129, 0.32);
+  box-shadow: 0 8px 22px rgba(16, 185, 129, 0.3);
 }
 
 .btn-warning {
@@ -445,212 +411,15 @@ button:disabled {
   color: var(--text-primary);
 }
 
+#btn-restore-enabled {
+  margin-top: 12px;
+}
+
 .running-controls {
   display: grid;
-  grid-template-columns: 1.25fr 1fr;
-  gap: 12px;
-}
-
-/* 区块标题 */
-.section-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.section-header.compact {
-  margin-bottom: 10px;
-}
-
-.section-title {
-  font-size: 1.02rem;
-  font-weight: 700;
-}
-
-.subsection-title {
-  font-size: 0.94rem;
-  font-weight: 700;
-  color: #E2E8F0;
-}
-
-.section-hint {
-  font-size: 0.74rem;
-  color: var(--text-muted);
-}
-
-/* 分钟 + 秒钟 数字输入与大号步进器 */
-.time-inputs-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-
-.time-box {
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  padding: 10px;
-}
-
-.time-label {
-  display: block;
-  text-align: center;
-  font-size: 0.76rem;
-  color: var(--text-secondary);
-  margin-bottom: 6px;
-}
-
-.stepper-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.step-btn {
-  width: 44px;
-  height: 46px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-card-elevated);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-primary);
-  font-size: 1.35rem;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.step-btn:active {
-  background: rgba(16, 185, 129, 0.22);
-  border-color: var(--border-active);
-}
-
-.time-input {
-  width: 100%;
-  min-width: 0;
-  height: 46px;
-  background: transparent;
-  border: none;
-  color: var(--text-primary);
-  text-align: center;
-  font-size: 1.48rem;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  outline: none;
-  -moz-appearance: textfield;
-}
-
-.time-input::-webkit-outer-spin-button,
-.time-input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.time-box:focus-within {
-  border-color: var(--border-active);
-  box-shadow: 0 0 0 2px var(--accent-glow);
-}
-
-/* 5 个快捷预设大按钮 */
-.presets-grid {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 8px;
-}
-
-.preset-btn {
-  min-height: 48px;
-  border-radius: var(--radius-md);
-  background: var(--bg-card-elevated);
-  border: 1px solid var(--border-subtle);
-  color: #CBD5E1;
-  font-size: 0.88rem;
-  font-weight: 700;
-  padding: 8px 4px;
-  transition: all 0.15s ease;
-}
-
-.preset-btn.active {
-  background: rgba(16, 185, 129, 0.2);
-  border-color: var(--accent);
-  color: var(--accent-bright);
-  box-shadow: 0 0 14px rgba(16, 185, 129, 0.18);
-}
-
-.divider {
-  height: 1px;
-  background: var(--border-subtle);
-  margin: 16px 0;
-}
-
-/* 循环顺序单选大卡片 */
-.order-options {
-  display: flex;
-  flex-direction: column;
+  grid-template-columns: 1.2fr 1fr;
   gap: 10px;
-}
-
-.order-option {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  text-align: left;
-  padding: 13px 14px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-input);
-  border: 1.5px solid var(--border-subtle);
-  transition: all 0.16s ease;
-}
-
-.order-option.active {
-  background: rgba(16, 185, 129, 0.11);
-  border-color: var(--accent);
-}
-
-.radio-indicator {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 2px solid var(--text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  position: relative;
-}
-
-.order-option.active .radio-indicator {
-  border-color: var(--accent-bright);
-}
-
-.order-option.active .radio-indicator::after {
-  content: "";
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: var(--accent-bright);
-}
-
-.order-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.order-text strong {
-  font-size: 0.92rem;
-  color: var(--text-primary);
-}
-
-.order-text small {
-  font-size: 0.76rem;
-  color: var(--text-secondary);
+  margin-top: 12px;
 }
 
 /* 录音大按钮 */
@@ -658,7 +427,6 @@ button:disabled {
   background: rgba(239, 68, 68, 0.14);
   border: 1.5px solid rgba(239, 68, 68, 0.48);
   color: #FECACA;
-  margin-bottom: 14px;
 }
 
 .btn-record.is-recording {
@@ -696,107 +464,214 @@ button:disabled {
   font-size: 0.92rem;
 }
 
-/* 本地录音列表 */
-.recording-list {
+/* 提醒列表标题 */
+.reminders-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+}
+
+.section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 2px 4px 0;
+}
+
+.section-title {
+  font-size: 1.04rem;
+  font-weight: 700;
+}
+
+.section-hint {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+/* 闹钟式独立提醒卡片 */
+.reminder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .empty-list-box {
   text-align: center;
-  padding: 26px 16px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-input);
-  border: 1px dashed rgba(255, 255, 255, 0.12);
+  padding: 34px 18px;
+  border-radius: var(--radius-xl);
+  background: var(--bg-card);
+  border: 1px dashed rgba(255, 255, 255, 0.14);
   color: var(--text-secondary);
-  font-size: 0.88rem;
+  font-size: 0.92rem;
 }
 
-.rec-item {
+.empty-list-box p + p {
+  margin-top: 6px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.reminder-card {
+  background: var(--bg-card);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 13px 14px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-input);
-  border: 1.5px solid var(--border-subtle);
-  transition: border-color 0.16s ease, background-color 0.16s ease;
-}
-
-.rec-item.selected {
-  background: rgba(16, 185, 129, 0.09);
-  border-color: var(--accent);
-}
-
-.rec-main-select {
-  display: flex;
-  align-items: center;
   gap: 12px;
-  width: 100%;
-  text-align: left;
-  min-height: 44px;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.rec-check {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 2px solid var(--text-muted);
+.reminder-card.is-enabled {
+  background: linear-gradient(165deg, rgba(16, 185, 129, 0.12) 0%, #131B26 100%);
+  border-color: var(--border-active);
+  box-shadow: 0 8px 24px rgba(16, 185, 129, 0.14);
+}
+
+.reminder-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reminder-info-btn {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.reminder-interval-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reminder-interval-big {
+  font-size: 1.52rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  line-height: 1.15;
+}
+
+.reminder-card:not(.is-enabled) .reminder-interval-big {
+  color: #CBD5E1;
+}
+
+.reminder-badge {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  font-size: 0.82rem;
-  font-weight: 800;
-  color: transparent;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+}
+
+.reminder-card.is-enabled .reminder-badge {
+  background: rgba(16, 185, 129, 0.18);
+  color: var(--accent-bright);
+}
+
+.reminder-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.reminder-name {
+  font-size: 1.04rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.reminder-voice-len {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
-.rec-item.selected .rec-check {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #052E16;
+/* 自由备注展示区 */
+.reminder-note {
+  margin-top: 4px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(7, 10, 18, 0.55);
+  border-left: 3px solid rgba(52, 211, 153, 0.55);
+  font-size: 0.82rem;
+  color: #CBD5E1;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
-.rec-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.rec-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.rec-title {
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.rec-meta {
-  font-size: 0.76rem;
-  color: var(--text-secondary);
+.reminder-note-empty {
   margin-top: 2px;
-  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+  color: var(--text-muted);
 }
 
-.rec-actions {
+/* 超大 iOS 风格独立开关（单手盲操零误触） */
+.ios-switch {
+  position: relative;
+  width: 62px;
+  height: 36px;
+  border-radius: 999px;
+  background: #2C3446;
+  border: 1.5px solid rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+  transition: background-color 0.22s ease, border-color 0.22s ease;
+  margin-top: 2px;
+}
+
+.ios-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 29px;
+  height: 29px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: transform 0.22s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.ios-switch.on {
+  background: var(--accent);
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.42);
+}
+
+.ios-switch.on::after {
+  transform: translateX(26px);
+}
+
+/* 卡片底部 3 个大操作按钮 */
+.reminder-actions {
   display: grid;
-  grid-template-columns: 1.2fr 1fr 1fr;
+  grid-template-columns: 1.35fr 1fr 0.85fr;
   gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .rec-action-btn {
-  min-height: 42px;
-  border-radius: var(--radius-sm);
+  min-height: 44px;
+  border-radius: var(--radius-md);
   background: var(--bg-card-elevated);
   border: 1px solid var(--border-subtle);
-  font-size: 0.84rem;
+  font-size: 0.85rem;
   font-weight: 600;
   color: #E2E8F0;
   display: inline-flex;
@@ -823,71 +698,304 @@ button:disabled {
   color: var(--text-muted);
 }
 
-/* 深色模态弹窗 */
+/* 模态弹窗与底部抽屉 */
 .modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(0, 0, 0, 0.72);
+  background: rgba(0, 0, 0, 0.74);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  padding: 20px;
+  padding: 12px 12px calc(var(--safe-bottom) + 12px);
 }
 
 .modal-sheet {
   width: 100%;
-  max-width: 380px;
-  background: #182032;
+  max-width: 480px;
+  background: #161E2F;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: var(--radius-xl);
-  padding: 22px 20px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+  border-radius: 24px;
+  padding: 20px 18px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+}
+
+.modal-sheet-large {
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 18px 16px;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  flex-shrink: 0;
 }
 
 .modal-title {
-  font-size: 1.1rem;
+  font-size: 1.12rem;
   font-weight: 700;
-  margin-bottom: 12px;
 }
 
 .modal-desc {
   font-size: 0.9rem;
   color: var(--text-secondary);
-  margin-bottom: 18px;
+  margin: 10px 0 18px;
+}
+
+.modal-scroll-body {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 8px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.form-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.form-label {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #E2E8F0;
+}
+
+.label-opt {
+  font-weight: 400;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.interval-preview-badge {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent-bright);
+  background: rgba(16, 185, 129, 0.16);
+  padding: 3px 10px;
+  border-radius: 999px;
 }
 
 .modal-input {
   width: 100%;
-  height: 50px;
+  height: 48px;
   border-radius: var(--radius-md);
   background: var(--bg-input);
   border: 1.5px solid var(--border-subtle);
   color: var(--text-primary);
   padding: 0 14px;
   font-size: 1rem;
-  margin-bottom: 18px;
   outline: none;
 }
 
-.modal-input:focus {
+.modal-textarea {
+  width: 100%;
+  min-height: 68px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1.5px solid var(--border-subtle);
+  color: var(--text-primary);
+  padding: 10px 14px;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  resize: none;
+  outline: none;
+}
+
+.modal-input:focus,
+.modal-textarea:focus {
   border-color: var(--accent);
 }
 
-.modal-actions {
+/* 分钟 + 秒钟 步进器 */
+.time-inputs-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
 
-.modal-actions .btn {
-  min-height: 48px;
-  font-size: 0.96rem;
+.time-box {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 8px;
 }
 
-/* 顶部 Toast 提示（CSS Keyframes 驱动自动淡出移除，零定时器） */
+.time-label {
+  display: block;
+  text-align: center;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.stepper-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.step-btn {
+  width: 40px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 1.3rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.time-input {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  text-align: center;
+  font-size: 1.4rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  -moz-appearance: textfield;
+}
+
+.time-input::-webkit-outer-spin-button,
+.time-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.time-box:focus-within {
+  border-color: var(--border-active);
+}
+
+/* 6 档快捷预设 */
+.presets-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.preset-btn {
+  min-height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card-elevated);
+  border: 1px solid var(--border-subtle);
+  color: #CBD5E1;
+  font-size: 0.86rem;
+  font-weight: 700;
+  padding: 8px 4px;
+}
+
+.preset-btn.active {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: var(--accent);
+  color: var(--accent-bright);
+}
+
+/* 循环顺序单选卡片 */
+.order-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.order-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1.5px solid var(--border-subtle);
+}
+
+.order-option.active {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: var(--accent);
+}
+
+.radio-indicator {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.order-option.active .radio-indicator {
+  border-color: var(--accent-bright);
+}
+
+.order-option.active .radio-indicator::after {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+}
+
+.order-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.order-text strong {
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.order-text small {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.modal-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 10px;
+}
+
+.modal-footer-sticky {
+  padding-top: 14px;
+  margin-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.modal-actions .btn {
+  min-height: 50px;
+  font-size: 0.98rem;
+}
+
+/* 顶部 Toast 提示（纯 CSS 动画自动淡出，零定时器） */
 .toast-container {
   position: fixed;
   top: calc(var(--safe-top) + 14px);
@@ -911,7 +1019,7 @@ button:disabled {
   font-size: 0.86rem;
   font-weight: 600;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
-  animation: toastLifecycle 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: toastLifecycle 2.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .toast-item.toast-error {
@@ -922,13 +1030,7 @@ button:disabled {
 
 @keyframes toastLifecycle {
   0% { opacity: 0; transform: translateY(-14px) scale(0.95); }
-  12% { opacity: 1; transform: translateY(0) scale(1); }
-  84% { opacity: 1; transform: translateY(0) scale(1); }
+  11% { opacity: 1; transform: translateY(0) scale(1); }
+  85% { opacity: 1; transform: translateY(0) scale(1); }
   100% { opacity: 0; transform: translateY(-10px) scale(0.97); }
-}
-
-@media (max-width: 360px) {
-  .presets-grid {
-    grid-template-columns: repeat(3, 1fr);
-  }
 }
