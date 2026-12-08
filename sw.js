@@ -2,7 +2,7 @@
  * sw.js
  * 离线优先 Service Worker：预缓存全部本地静态资源，添加到 iPhone 主屏幕后断网亦可秒开
  */
-const CACHE_NAME = 'ios-voice-loop-pwa-v2';
+const CACHE_NAME = 'ios-voice-loop-pwa-v3';
 
 const PRECACHE_ASSETS = [
   './',

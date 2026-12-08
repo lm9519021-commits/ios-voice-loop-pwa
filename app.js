@@ -210,6 +210,8 @@
       loopPlayer.src = newBlobUrl;
     }
     loopPlayer.loop = true;
+    loopPlayer.muted = false;
+    loopPlayer.volume = 1.0;
 
     if (prevMounted && prevMounted !== newBlobUrl && prevMounted !== state.preparedWav.url) {
       safeRevokeBlobUrl(prevMounted);
@@ -460,6 +462,8 @@
     state.isSwitchingSrc = true;
     loopPlayer.src = AudioEngine.UNLOCK_WAV_DATA_URI;
     loopPlayer.loop = true;
+    loopPlayer.muted = false;
+    loopPlayer.volume = 1.0;
     state.runState = 'playing';
     syncMediaSessionMetadata();
     updateMediaSessionPlaybackState('playing');
@@ -576,6 +580,8 @@
     }
 
     AudioEngine.enforcePlaybackAudioSession();
+    loopPlayer.muted = false;
+    loopPlayer.volume = 1.0;
     state.runState = 'playing';
     updateMediaSessionPlaybackState('playing');
     startCycleProgressAnimation();
@@ -699,9 +705,14 @@
 
   async function toggleRecording() {
     if (!state.isRecording) {
-      // 录音前暂停正在播放的提醒与试听，防止回录外放声音
-      if (state.runState === 'playing') {
-        pauseAllActive();
+      // 【关键防音量衰减】开始第 2、3…N 条录音前，必须彻底卸载所有 <audio> 元素上的音频流（而非仅 pause），
+      // 防止 iOS WebKit 检测到活跃 MediaElement 与麦克风并存而触发系统级 Audio Ducking 压低麦克风与扬声器音量！
+      if (state.runState !== 'idle' || state.mountedLoopBlobUrl) {
+        state.runState = 'idle';
+        stopCycleProgressAnimation();
+        unmountLoopPlayerBlobUrl();
+        updateMediaSessionPlaybackState('none');
+        renderHeroPanel();
       }
       clearPreviewPlayback();
 
@@ -803,21 +814,57 @@
 
     clearPreviewPlayback();
     AudioEngine.enforcePlaybackAudioSession();
+    previewPlayer.muted = false;
+    previewPlayer.volume = 1.0;
 
-    const blob = new Blob([rec.audioBuffer], { type: rec.mimeType || 'audio/mp4' });
-    const url = URL.createObjectURL(blob);
-    state.previewBlobUrl = url;
     state.previewingId = id;
     renderReminderList();
 
-    previewPlayer.src = url;
-    const p = previewPlayer.play();
-    if (p && typeof p.catch === 'function') {
-      p.catch((err) => {
-        clearPreviewPlayback();
-        showToast('试听失败：' + (err.message || ''), true);
-      });
+    // 优先使用已做响度归一化的 16kHz 缓存样本同步生成 WAV 试听，确保试听与循环播放音量 100% 饱满一致
+    if (state.decodedMap.has(rec.id)) {
+      const dec = state.decodedMap.get(rec.id);
+      const wavBlob = AudioEngine.buildSinglePreviewWavBlob(dec.samples);
+      const url = URL.createObjectURL(wavBlob);
+      state.previewBlobUrl = url;
+      previewPlayer.loop = false;
+      previewPlayer.src = url;
+      const p = previewPlayer.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch((err) => {
+          clearPreviewPlayback();
+          showToast('试听失败：' + (err.message || ''), true);
+        });
+      }
+      return;
     }
+
+    // 若尚未预解码，先在用户点击同步栈播放极短静音 WAV 解锁手势，解码归一化完成后立即无缝播放
+    previewPlayer.loop = true;
+    previewPlayer.src = AudioEngine.UNLOCK_WAV_DATA_URI;
+    const unlockP = previewPlayer.play();
+    if (unlockP && typeof unlockP.catch === 'function') {
+      unlockP.catch(() => {});
+    }
+
+    ensureDecoded16k(rec)
+      .then((dec) => {
+        if (state.previewingId !== id) return;
+        AudioEngine.enforcePlaybackAudioSession();
+        const wavBlob = AudioEngine.buildSinglePreviewWavBlob(dec.samples);
+        const url = URL.createObjectURL(wavBlob);
+        state.previewBlobUrl = url;
+        previewPlayer.loop = false;
+        previewPlayer.muted = false;
+        previewPlayer.volume = 1.0;
+        previewPlayer.src = url;
+        return previewPlayer.play();
+      })
+      .catch((err) => {
+        if (state.previewingId === id) {
+          clearPreviewPlayback();
+          showToast('试听失败：' + (err.message || ''), true);
+        }
+      });
   }
 
   previewPlayer.addEventListener('ended', clearPreviewPlayback);
@@ -1309,7 +1356,14 @@
 
       // 若有上次开启的提醒，提前在后台预解码合成，点「一键启动」时同步秒响
       if (getEnabledRecords().length > 0) {
-        prewarmEnabledWav();
+        await prewarmEnabledWav();
+      }
+
+      // 后台静默预解码并归一化其余所有历史录音，让旧录音试听与开启也即刻恢复饱满正常音量
+      for (const r of records) {
+        if (!state.decodedMap.has(r.id)) {
+          ensureDecoded16k(r).catch(() => {});
+        }
       }
     } catch (err) {
       renderReminderList();

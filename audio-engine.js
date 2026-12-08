@@ -96,15 +96,24 @@
   function enforcePlaybackAudioSession() {
     if ('audioSession' in navigator && navigator.audioSession) {
       try {
+        // 先置 auto 再切回 playback，强制触发 iOS AVAudioSession 重新激活底部主扬声器满音量媒体路由
+        if (navigator.audioSession.type === 'playback') {
+          navigator.audioSession.type = 'auto';
+        }
         navigator.audioSession.type = 'playback';
-      } catch (_) {}
+      } catch (_) {
+        try {
+          navigator.audioSession.type = 'playback';
+        } catch (__) {}
+      }
     }
   }
 
-  function setRecordAudioSession() {
+  function resetAudioSessionForRecording() {
     if ('audioSession' in navigator && navigator.audioSession) {
       try {
-        navigator.audioSession.type = 'play-and-record';
+        // 避免显式设置 play-and-record 触发 iOS VoIP 通话听筒闪避压限，交由系统 auto 原声采集
+        navigator.audioSession.type = 'auto';
       } catch (_) {}
     }
   }
@@ -157,6 +166,98 @@
       }
     }
     return out;
+  }
+
+  /**
+   * 广播级智能语音响度归一化 + 软限幅防破音（解决多条录音距离远近或系统增益波动导致音量大小不一）
+   * - 自动忽略首尾 40ms 按键瞬态杂音
+   * - 将偏小的人声自动增益补偿至约 -1.1 dBFS (0.88) 饱满音量（最高补偿 +21.5 dB / 12倍），连已录小的旧录音也可自动拉齐音量
+   */
+  function normalizeVoiceSamples(inputSamples, sampleRate) {
+    const len = inputSamples ? inputSamples.length : 0;
+    if (len === 0) return inputSamples;
+
+    const rate = sampleRate || TARGET_SAMPLE_RATE;
+    const trimEdge = Math.min(Math.floor(rate * 0.04), Math.floor(len * 0.1));
+    const scanStart = trimEdge;
+    const scanEnd = Math.max(scanStart + 1, len - trimEdge);
+
+    // 统计有效区间的幅度直方图（1000 桶），取 99.6% 分位峰值作为稳健参考峰值，避免单个爆破杂音抑制整体增益
+    const BINS = 1000;
+    const hist = new Uint32Array(BINS);
+    let maxAbs = 0;
+    let sumSq = 0;
+    const scanCount = scanEnd - scanStart;
+
+    for (let i = scanStart; i < scanEnd; i++) {
+      const a = Math.abs(inputSamples[i]);
+      if (a > maxAbs) maxAbs = a;
+      sumSq += a * a;
+      const bin = Math.min(BINS - 1, Math.floor(a * BINS));
+      hist[bin]++;
+    }
+
+    const rms = Math.sqrt(sumSq / Math.max(1, scanCount));
+    // 若整段几乎是纯环境死寂（无有效说话声），不做盲目底噪放大
+    if (maxAbs < 0.004 || rms < 0.0008) {
+      return inputSamples;
+    }
+
+    const targetRank = Math.floor(scanCount * 0.996);
+    let acc = 0;
+    let percentilePeak = maxAbs;
+    for (let b = 0; b < BINS; b++) {
+      acc += hist[b];
+      if (acc >= targetRank) {
+        percentilePeak = Math.max(0.004, (b + 0.5) / BINS);
+        break;
+      }
+    }
+
+    const TARGET_PEAK = 0.88;
+    const MAX_GAIN = 12.0; // 最大放大约 +21.6 dB
+    let gain = TARGET_PEAK / percentilePeak;
+    if (gain < 1.0) gain = 1.0; // 原本已足够响亮的不压低
+    if (gain > MAX_GAIN) gain = MAX_GAIN;
+
+    if (gain <= 1.02) {
+      return inputSamples;
+    }
+
+    const out = new Float32Array(len);
+    const KNEE = 0.82;
+    const CEIL = 0.98;
+    const kneeRange = CEIL - KNEE;
+
+    for (let i = 0; i < len; i++) {
+      const v = inputSamples[i] * gain;
+      const av = Math.abs(v);
+      if (av <= KNEE) {
+        out[i] = v;
+      } else {
+        // 超出软拐点的瞬态尖峰做双曲正切软饱和压缩，保证饱满洪亮且绝不削波破音
+        const compressed = KNEE + kneeRange * Math.tanh((av - KNEE) / kneeRange);
+        out[i] = v < 0 ? -compressed : compressed;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * 将单条 16kHz 归一化后的单声道样本快速封装为试听专用 WAV Blob（无间隔静音段）
+   */
+  function buildSinglePreviewWavBlob(voiceSamples) {
+    const voiceLen = Math.max(1, voiceSamples.length);
+    const dataByteLength = voiceLen * BYTES_PER_SAMPLE;
+    const wavBuffer = new ArrayBuffer(44 + dataByteLength);
+    const headerView = new DataView(wavBuffer);
+    writeWavHeader(headerView, dataByteLength, TARGET_SAMPLE_RATE);
+
+    const rng = 0x13572468;
+    const pcm16 = IS_LITTLE_ENDIAN ? new Int16Array(wavBuffer, 44, voiceLen) : null;
+    writeVoiceSegmentToPcm(pcm16, headerView, 0, voiceSamples, rng);
+
+    return new Blob([wavBuffer], { type: 'audio/wav' });
   }
 
   async function decodeToMono16k(rawArrayBuffer) {
@@ -216,7 +317,8 @@
         source.connect(offlineCtx.destination);
         source.start(0);
         const rendered = await offlineCtx.startRendering();
-        const samples = new Float32Array(rendered.getChannelData(0));
+        const rawSamples = new Float32Array(rendered.getChannelData(0));
+        const samples = normalizeVoiceSamples(rawSamples, TARGET_SAMPLE_RATE);
         return {
           samples,
           sampleRate: TARGET_SAMPLE_RATE,
@@ -225,7 +327,8 @@
       } catch (_) {}
     }
 
-    const fallbackSamples = fallbackResampleToMono16k(decodedBuffer, TARGET_SAMPLE_RATE);
+    const fallbackRaw = fallbackResampleToMono16k(decodedBuffer, TARGET_SAMPLE_RATE);
+    const fallbackSamples = normalizeVoiceSamples(fallbackRaw, TARGET_SAMPLE_RATE);
     return {
       samples: fallbackSamples,
       sampleRate: TARGET_SAMPLE_RATE,
@@ -499,15 +602,21 @@
         throw new Error('当前 iOS 版本不支持 MediaRecorder 录音接口');
       }
 
-      setRecordAudioSession();
+      resetAudioSessionForRecording();
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        }
-      });
+      // 关闭 echoCancellation 与 noiseSuppression，避免 iOS Safari 第二次录音启用 VPIO 通话回声消除器压低人声与触发系统音量闪避(Ducking)
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        });
+      } catch (_) {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
 
       this.stream = stream;
       this.chunks = [];
@@ -744,7 +853,9 @@
     MAX_MULTI_CYCLE_SEC,
     UNLOCK_WAV_DATA_URI,
     enforcePlaybackAudioSession,
+    normalizeVoiceSamples,
     decodeToMono16k,
+    buildSinglePreviewWavBlob,
     buildLoopWavBlob,
     buildMultiLoopWavBlob,
     SafariRecorder,
